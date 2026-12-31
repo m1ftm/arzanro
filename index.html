@@ -63,6 +63,16 @@ h1{margin:0;font-size:28px;letter-spacing:.2px}.tag{color:#5C7370;font-size:14px
 .loginrow a{flex:1;text-align:center;text-decoration:none;color:#fff;border-radius:18px;padding:16px 8px;font-weight:700;font-size:18px;box-shadow:0 8px 20px rgba(23,58,54,.12)}
 .loginrow a.snapp{background:#0B7A55}.loginrow a.tapsi{background:#E86A17}
 .loginnote{font-size:13px;color:#5C7370;margin-top:8px;text-align:center}
+.logincol{flex:1;display:flex;flex-direction:column;gap:7px}
+.logincol .done{border:1.5px solid #E7E0D2;background:#fff;border-radius:14px;padding:10px;font:inherit;font-weight:700;color:#405B57}
+.logincol .done.hot{border-color:#0B6E5D;color:#0B6E5D;background:#EAF4F1}
+.loginstatus{flex:1;text-align:center;background:#E4F3E9;color:#0B6E3F;border-radius:18px;padding:14px 8px;font-weight:700;font-size:16px}
+.loginstatus a{display:block;margin-top:5px;font-size:13px;color:#5C7370;font-weight:400}
+.favnote{background:#FFF8E8;border:1px solid #F0DFB2;border-radius:16px;padding:11px 13px;font-size:14px;line-height:1.9;color:#6B5518;margin-top:12px}
+.placerow{display:flex;align-items:center;gap:7px;background:#FBF9F4;border:1px solid #EDE6D8;border-radius:14px;padding:8px 10px;margin-top:7px}
+.placerow .nm{flex:1;font-weight:700}
+.placerow button{border:none;background:#EAF4F1;color:#0B6E5D;border-radius:10px;min-width:36px;height:36px;font:inherit;font-weight:700}
+.placerow button.del{background:#FDECEC;color:#B3261E}
 .setupbtns{display:flex;flex-direction:column;gap:9px;margin:12px 0}
 .setupbtns a,.setupbtns button{display:block;text-align:center;text-decoration:none;border-radius:16px;padding:14px;font:inherit;font-weight:700;font-size:16px}
 .setupbtns a.primary{background:#0B6E5D;color:#fff}
@@ -84,11 +94,17 @@ h1{margin:0;font-size:28px;letter-spacing:.2px}.tag{color:#5C7370;font-size:14px
   <div class="tag">هر دو قیمت را ببین و انتخاب کن.</div></div>
 </header>
 
-<div class="loginrow">
-  <a class="snapp" href="https://app.snapp.taxi/">ورود به اسنپ</a>
-  <a class="tapsi" href="https://app.tapsi.cab/">ورود به تپسی</a>
+<div class="loginrow" id="loginRow">
+  <div class="logincol" id="loginCol-snapp">
+    <a class="snapp" data-login="snapp" href="https://app.snapp.taxi/">ورود به اسنپ</a>
+    <button class="done" data-done="snapp" type="button">وارد شدم ✓</button>
+  </div>
+  <div class="logincol" id="loginCol-tapsi">
+    <a class="tapsi" data-login="tapsi" href="https://app.tapsi.cab/">ورود به تپسی</a>
+    <button class="done" data-done="tapsi" type="button">وارد شدم ✓</button>
+  </div>
 </div>
-<div class="loginnote">ورود فقط در صفحه رسمی خود اسنپ و تپسی انجام می‌شود؛ پنل سبز ArzānRo همان‌جا می‌آید.</div>
+<div class="loginnote">ورود فقط در صفحه رسمی خود اسنپ و تپسی انجام می‌شود. بعد از ورود برگرد و «وارد شدم» را بزن تا دکمه‌اش برود؛ ارزان‌رو به‌خاطر امنیت مرورگر نمی‌تواند ورودت را خودش بررسی کند.</div>
 <div style="position:relative"><div id="map"></div><button id="gpsBtn" aria-label="موقعیت من">◎</button></div>
 <div class="attrib">© OpenStreetMap · نقشه تپسی</div>
 
@@ -98,8 +114,9 @@ h1{margin:0;font-size:28px;letter-spacing:.2px}.tag{color:#5C7370;font-size:14px
   <button class="field empty" id="destinationField"><span class="dot d"></span><span class="lab">مقصد</span><span class="val">مقصد کجاست؟</span></button>
   <input id="search" type="search" placeholder="جستجوی مکان…" autocomplete="off">
   <div id="results"></div>
-  <div id="placesWrap" style="display:none"><div id="places"></div></div>
-  <div class="rowbtns"><button id="savePlaceBtn">★ ذخیره این نقطه</button></div>
+  <div class="favnote"><b>مکان‌های منتخب آیفون:</b> مکان‌های ذخیره‌شده داخل حساب اسنپ و تپسی به نسخه آیفون آورده نمی‌شوند؛ این عمدی و برای امنیت است تا مکان حساب دیگری قاطی نشود. نقطه را روی نقشه انتخاب کن و با ستاره و اسم دلخواهت همین‌جا ذخیره کن؛ بعد با یک ضربه مبدأ یا مقصد می‌شود.</div>
+  <div id="placesWrap" style="display:none"><div id="places"></div><div id="placesManage"></div></div>
+  <div class="rowbtns"><button id="savePlaceBtn">★ ذخیره این نقطه با اسم</button></div>
   <button id="compareBtn" disabled>اول مبدأ و مقصد را انتخاب کن</button>
   <div class="muted" style="font-size:13px;margin-top:9px">با زدن مقایسه، اول صفحه رسمی اسنپ و بعد تپسی باز می‌شود؛ در هرکدام «ادامه» را بزن تا هر دو قیمت همین‌جا بیاید. سفر خودکار درخواست نمی‌شود.</div>
 </div>
@@ -122,13 +139,13 @@ h1{margin:0;font-size:28px;letter-spacing:.2px}.tag{color:#5C7370;font-size:14px
   <div class="muted">نمونه اولیه شخصی و غیررسمی؛ ارتباطی با اسنپ و تپسی ندارد.</div>
 </div>
 <button id="showSetup" type="button">نمایش راه‌اندازی آیفون</button>
-<div class="credit">نسخه وب ۴ · By : M1FTM</div>
+<div class="credit">نسخه وب ۵ · By : M1FTM</div>
 <div id="toast"></div>
 
 <script src="core.js"></script>
 <script src="tapsi-style.js"></script>
 <script src="maplibre/maplibre-gl.js"></script>
 <script src="glyphs.js"></script>
-<script src="app.js?v=4"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>

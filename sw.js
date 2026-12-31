@@ -1,5 +1,5 @@
-var CACHE='arzanro-ios-v4';
-var SHELL=['./','index.html','app.js?v=4','core.js','tapsi-style.js','glyphs.js','fonts.css','manifest.webmanifest','maplibre/maplibre-gl.js','maplibre/maplibre-gl.css','maplibre/mapbox-gl-rtl-text.js'];
+var CACHE='arzanro-ios-v5';
+var SHELL=['./','index.html','app.js?v=5','core.js','tapsi-style.js','glyphs.js','fonts.css','manifest.webmanifest','maplibre/maplibre-gl.js','maplibre/maplibre-gl.css','maplibre/mapbox-gl-rtl-text.js'];
 self.addEventListener('install',function(e){
   e.waitUntil(caches.open(CACHE).then(function(c){
     return c.addAll(SHELL.map(function(u){return new Request(u,{cache:'reload'});}));

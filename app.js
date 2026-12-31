@@ -119,13 +119,31 @@
   function savePlaces(p) { localStorage.setItem('arzanro:places', JSON.stringify(p.slice(0, 30))); }
   function renderPlaces() {
     var row = $('places'); row.innerHTML = '';
+    var manage = $('placesManage'); if (manage) manage.innerHTML = '';
     places().forEach(function (p, i) {
       var b = document.createElement('button'); b.className = 'chip';
       b.innerHTML = '<span class="star">★</span> ';
       b.appendChild(document.createTextNode(p.name));
       b.onclick = function () { setPoint(armed, p, p.name); if (map) map.flyTo({ center: [p.lng, p.lat], zoom: 14 }); };
-      b.oncontextmenu = function (e) { e.preventDefault(); if (confirm('«' + p.name + '» حذف شود؟')) { var a = places(); a.splice(i, 1); savePlaces(a); renderPlaces(); } };
       row.appendChild(b);
+      if (manage) {
+        var r = document.createElement('div'); r.className = 'placerow';
+        var nm = document.createElement('span'); nm.className = 'nm';
+        nm.innerHTML = '<span class="star">★</span> '; nm.appendChild(document.createTextNode(p.name));
+        r.appendChild(nm);
+        [['↑', -1, 'بالا'], ['↓', 1, 'پایین']].forEach(function (cfg) {
+          var mb = document.createElement('button'); mb.type = 'button'; mb.textContent = cfg[0];
+          mb.setAttribute('aria-label', cfg[2]);
+          mb.onclick = function () { var a = places(), j = i + cfg[1];
+            if (j < 0 || j >= a.length) return;
+            var t = a[i]; a[i] = a[j]; a[j] = t; savePlaces(a); renderPlaces(); };
+          r.appendChild(mb);
+        });
+        var del = document.createElement('button'); del.type = 'button'; del.className = 'del';
+        del.textContent = 'حذف'; del.onclick = function () {
+          if (confirm('«' + p.name + '» حذف شود؟')) { var a = places(); a.splice(i, 1); savePlaces(a); renderPlaces(); } };
+        r.appendChild(del); manage.appendChild(r);
+      }
     });
     $('placesWrap').style.display = places().length ? '' : 'none';
   }
@@ -135,7 +153,7 @@
     var name = prompt('اسم این مکان؟', label(armed) || '');
     if (!name || !name.trim()) return;
     var a = places(); a.push({ name: name.trim().slice(0, 40), lat: pt.lat, lng: pt.lng }); savePlaces(a); renderPlaces();
-    toast('ذخیره شد.');
+    toast('«' + name.trim() + '» ذخیره شد؛ از فهرست ستاره‌ها انتخابش کن.');
   };
 
   ['origin', 'destination'].forEach(function (w) {
@@ -258,6 +276,43 @@
     }, 600);
   }
 
+  /* local login state: cross-origin sessions cannot be read, so the user
+   * marks «وارد شدم» after returning from the official page. Never claimed
+   * as a verified session. */
+  (function () {
+    var services = { snapp: ['اسنپ', 'https://app.snapp.taxi/'], tapsi: ['تپسی', 'https://app.tapsi.cab/'] };
+    function isIn(id) { try { return localStorage.getItem('arzanro:loggedIn:' + id) === '1'; } catch (e) { return false; } }
+    function renderLogin() {
+      Object.keys(services).forEach(function (id) {
+        var col = $('loginCol-' + id); if (!col) return;
+        if (isIn(id)) {
+          col.innerHTML = '<div class="loginstatus">' + services[id][0] + ': وارد شده‌ای ✓' +
+            '<a href="' + services[id][1] + '" data-login="' + id + '">ورود دوباره</a></div>';
+        }
+      });
+      document.querySelectorAll('[data-login]').forEach(function (a) {
+        a.onclick = function () { try { sessionStorage.setItem('arzanro:loginPending', a.getAttribute('data-login')); } catch (e) {} };
+      });
+      document.querySelectorAll('[data-done]').forEach(function (b) {
+        b.onclick = function () {
+          var id = b.getAttribute('data-done');
+          try { localStorage.setItem('arzanro:loggedIn:' + id, '1'); sessionStorage.removeItem('arzanro:loginPending'); } catch (e) {}
+          renderLogin(); toast(services[id][0] + ': وارد شده‌ای ✓');
+        };
+      });
+    }
+    function checkPending() {
+      var id = null;
+      try { id = sessionStorage.getItem('arzanro:loginPending'); } catch (e) {}
+      if (!id || isIn(id)) return;
+      var b = document.querySelector('[data-done="' + id + '"]');
+      if (b) { b.classList.add('hot'); toast('اگر در ' + services[id][0] + ' وارد شدی، «وارد شدم» را بزن.'); }
+    }
+    window.addEventListener('pageshow', checkPending);
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) checkPending(); });
+    renderLogin(); checkPending();
+  })();
+
   /* setup box: remember done locally */
   (function () {
     var box = $('setupBox'), show = $('showSetup'), done = $('setupDoneBtn');
@@ -284,12 +339,12 @@
     navigator.serviceWorker.addEventListener('controllerchange', function () {
       if (!hadController) return;
       try {
-        if (sessionStorage.getItem('arzanro:swReloaded') === '4') return;
-        sessionStorage.setItem('arzanro:swReloaded', '4');
+        if (sessionStorage.getItem('arzanro:swReloaded') === '5') return;
+        sessionStorage.setItem('arzanro:swReloaded', '5');
       } catch (e) {}
       location.reload();
     });
-    navigator.serviceWorker.register('sw.js?v=4', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('sw.js?v=5', { updateViaCache: 'none' })
       .then(function (reg) { return reg.update(); })
       .catch(function () {});
   }
