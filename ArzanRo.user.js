@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ArzānRo
 // @description  قیمت و مکان‌های منتخب اسنپ و تپسی را با نشست خودت در صفحه رسمی می‌خواند و به ArzānRo برمی‌گرداند؛ سفر درخواست نمی‌کند.
-// @version      1.5.0
+// @version      1.6.0
 // @match        https://app.snapp.taxi/*
 // @match        https://app.tapsi.cab/*
 // @run-at       document-start
@@ -130,16 +130,16 @@
     'suggestions','recommended','venues','poi','tiles','tile','mbtiles','layers','layer','source','sources'];
   function junkName(name) {
     var s = String(name == null ? '' : name).replace(/\s+/g, ' ').trim();
-    if (!s || /[\\\/]/.test(s) || /:\/\//.test(s) || /^www\./i.test(s)) return true;
+    if (!s || /:\/\//.test(s) || /^www\./i.test(s)) return true;
     if (/\.mbtiles\b/i.test(s) || /(mbtiles|tileset|house_numbers|glyphs|sprite)/i.test(s)) return true;
     if (!/\s/.test(s) && /\.(json|png|jpe?g|svg|webp|gif|js|css|html?|xml|txt|db|sqlite|bin|dat|pbf|mvt|woff2?|ttf)$/i.test(s)) return true;
     if (/^[A-Za-z0-9]+([._\-][A-Za-z0-9]+)+$/.test(s)) return true;
     return GENERIC_NAMES.indexOf(canonName(s)) >= 0;
   }
   function cleanName(s) {
-    s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
-    if (!s || s.length > 60 || /^[\d۰-۹\s+\-()]+$/.test(s) || junkName(s)) return '';
-    return s;
+    s = String(s == null ? '' : s).replace(/[\\\/]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!s || /^[\d۰-۹\s+\-()]+$/.test(s) || junkName(s)) return '';
+    return s.slice(0, 60).trim();
   }
   function iranPoint(lat, lng) {
     lat = +lat; lng = +lng;
@@ -148,36 +148,64 @@
   }
   function coordsOf(obj) {
     if (!obj || typeof obj !== 'object') return null;
-    var d = iranPoint(obj.lat != null ? obj.lat : obj.latitude,
+    var d = iranPoint(obj.lat != null ? obj.lat : (obj.latitude != null ? obj.latitude : obj.y),
       obj.lng != null ? obj.lng : (obj.lon != null ? obj.lon :
-        (obj.long != null ? obj.long : obj.longitude)));
+        (obj.long != null ? obj.long : (obj.longitude != null ? obj.longitude : obj.x))));
     if (d) return d;
-    var nests = [obj.location, obj.position, obj.point, obj.coordinate, obj.coordinates, obj.geo, obj.center];
+    var nests = [obj.location, obj.position, obj.point, obj.coordinate, obj.coordinates, obj.geo,
+      obj.center, obj.geoPoint, obj.geopoint, obj.latLng, obj.latlng, obj.coords, obj.place, obj.addressPoint];
     for (var i = 0; i < nests.length; i++) {
       var n = nests[i];
-      if (Array.isArray(n) && n.length >= 2) { var p = iranPoint(n[1], n[0]); if (p) return p; }
+      if (Array.isArray(n) && n.length >= 2) {
+        var p = iranPoint(n[1], n[0]) || iranPoint(n[0], n[1]); /* GeoJSON or [lat,lng] */
+        if (p) return p;
+      }
       else if (n && typeof n === 'object') { var q = coordsOf(n); if (q) return q; }
     }
     return null;
   }
   var SENSITIVE = /token|auth|session|phone|otp|password|secret|cookie|credential/i;
   var REJECT = ['driver','driverid','plate','rideid','car','vehicle','token','accesstoken','refreshtoken'];
+  var HARD_SENSITIVE = /token|auth|password|secret|cookie|credential/i;
   function hasReject(obj) {
     return Object.keys(obj).some(function (k) {
-      return REJECT.indexOf(k.toLowerCase().replace(/[^a-z_]/g, '')) >= 0 || SENSITIVE.test(k);
+      return REJECT.indexOf(k.toLowerCase().replace(/[^a-z_]/g, '')) >= 0 || HARD_SENSITIVE.test(k);
     });
   }
+  function customLabelOf(obj) {
+    return cleanName(obj.alias || obj.customName || obj.custom_name || obj.tagName || obj.nickname ||
+      obj.addressTitle || obj.addressName || obj.favoriteName || obj.favouriteName || obj.savedName ||
+      obj.placeName || obj.placeLabel || obj.labelName || '');
+  }
   function nameOf(obj) {
-    var name = cleanName(obj.name || obj.title || obj.label || obj.displayName || obj.display_name ||
-      obj.alias || obj.tagName || obj.placeName || '');
+    var name = customLabelOf(obj) || cleanName(obj.name || obj.title || obj.label || obj.displayName ||
+      obj.display_name || obj.caption || '');
     if (name) return name;
     var kind = canonName(obj.type || obj.category || obj.tag || obj.kind || '');
     return kind === 'home' ? 'خانه' : kind === 'work' ? 'محل کار' : '';
   }
+  function addressOf(obj) {
+    return String(obj.address || obj.fullAddress || obj.full_address || obj.formattedAddress ||
+      obj.formatted_address || obj.description || obj.subtitle || '')
+      .replace(/\s+/g, ' ').trim().slice(0, 160);
+  }
+  function savedKindOf(obj) {
+    var raw = String(obj.type || obj.category || obj.tag || obj.kind || '').toLowerCase()
+      .replace(/[^a-z]/g, '');
+    if (canonName(raw) === 'home' || raw === 'home') return 'home';
+    if (canonName(raw) === 'work' || raw === 'work') return 'work';
+    if (['custom','other','favorite','favourite','saved','pinned','starred','personal'].indexOf(raw) >= 0)
+      return 'custom';
+    return '';
+  }
   var FAV_COLLECTIONS = ['favorites','favourites','favoriteplaces','favouriteplaces',
-    'savedplaces','savedaddresses','favoriteaddresses','favouriteaddresses','bookmarkedplaces','addressbook'];
+    'savedplaces','savedaddresses','favoriteaddresses','favouriteaddresses','bookmarkedplaces','addressbook',
+    'savedlocations','favoritelocations','favouritelocations','bookmarkedlocations','bookmarks',
+    'pinnedplaces','pinnedlocations','starredplaces','starredlocations','myplaces','myaddresses',
+    'userplaces','useraddresses','favoriteaddresslist','favouriteaddresslist','savedaddresslist'];
   var FAV_SINGLES = ['homeaddress','workaddress','favoriteaddress','favouriteaddress','savedaddress',
-    'home','work'];
+    'home','work','homeplace','workplace','homelocation','worklocation','favoriteplace',
+    'favouriteplace','savedplace','pinnedplace'];
   var NON_FAV = /^(suggested|suggestions|recommended|recent|recents|history|search|results|popular|nearby|public|venues|poi|places|locations|destinations|origins|rides|trips|orders)$/i;
   var ACCOUNT_PARENT = /^(accounts|users|profiles|passengers|accountlist|userlist)$/i;
   var ACTIVE_KEYS = ['isactive','active','iscurrent','current','isselected','selected','isdefault','default','isinuse','inuse'];
@@ -196,32 +224,49 @@
   }
   function explicitFavFlag(node) {
     return Object.keys(node || {}).some(function (k) {
-      return ['isfavorite','isfavourite','favorite','favourite','issaved','saved','isbookmarked','bookmarked']
+      return ['isfavorite','isfavourite','favorite','favourite','issaved','saved','isbookmarked','bookmarked','ispinned','pinned','isstarred','starred']
         .indexOf(normKey(k)) >= 0 && (node[k] === true || String(node[k]).toLowerCase() === 'true');
     });
   }
-  function extractFavorites(json, max) {
-    var out = [], seen = typeof WeakSet === 'function' ? new WeakSet() : null, budget = 4000;
+  function distM(a, b) {
+    var dLat = (a.lat - b.lat) * 111000, dLng = (a.lng - b.lng) * 90000;
+    return Math.sqrt(dLat * dLat + dLng * dLng);
+  }
+  /* Duplicate ONLY when same canonical name AND near-identical coords.
+   * Distinct named places near each other (or same name farther away)
+   * are different saved places and must both survive. */
+  function sameFavorite(a, b) {
+    var ca = canonName(a && a.name), cb = canonName(b && b.name);
+    return !!ca && ca === cb && distM(a, b) <= 25;
+  }
+  function extractFavoritesReport(json, max) {
+    var out = [], seen = typeof WeakSet === 'function' ? new WeakSet() : null, budget = 20000;
+    var cap = max || 60;
+    var stats = { candidates: 0, imported: 0, skipped: 0,
+      reasons: { duplicate: 0, invalidName: 0, invalidCoords: 0, rejected: 0, cap: 0, gated: 0 } };
+    function skip(reason) { stats.skipped++; stats.reasons[reason] = (stats.reasons[reason] || 0) + 1; }
     function add(node, forcedName) {
-      if (!node || typeof node !== 'object' || Array.isArray(node) || hasReject(node)) return;
-      var name = forcedName || nameOf(node), point = name ? coordsOf(node) : null;
-      if (!name || !point) return;
-      var addr = String(node.address || node.fullAddress || node.full_address ||
-        node.description || node.subtitle || '').replace(/\s+/g, ' ').trim().slice(0, 160);
-      var dup = out.some(function (p) {
-        var dLat = (p.lat - point.lat) * 111000, dLng = (p.lng - point.lng) * 90000;
-        var dist = Math.sqrt(dLat * dLat + dLng * dLng);
-        return dist < 80 || (canonName(p.name) === canonName(name) && dist < 2000);
-      });
-      if (!dup) out.push({ name: name, address: addr, lat: point.lat, lng: point.lng });
+      if (!node || typeof node !== 'object' || Array.isArray(node)) return;
+      stats.candidates++;
+      if (hasReject(node)) { skip('rejected'); return; }
+      var addr = addressOf(node);
+      var name = forcedName || nameOf(node);
+      if (!name && addr) name = cleanName(addr.split(/[،,]/)[0]);
+      if (!name) { skip('invalidName'); return; }
+      var point = coordsOf(node);
+      if (!point) { skip('invalidCoords'); return; }
+      var place = { name: name, address: addr, lat: point.lat, lng: point.lng };
+      if (out.some(function (p) { return sameFavorite(p, place); })) { skip('duplicate'); return; }
+      if (out.length >= cap) { skip('cap'); return; }
+      out.push(place); stats.imported = out.length;
     }
     function walk(node, depth, parentKey, inFav) {
-      if (!node || typeof node !== 'object' || depth > 8 || budget-- <= 0) return;
+      if (!node || typeof node !== 'object' || depth > 10 || budget-- <= 0) return;
       if (seen) { if (seen.has(node)) return; seen.add(node); }
       if (!Array.isArray(node) && flagValue(node, false) &&
           (ACCOUNT_PARENT.test(String(parentKey || '')) || accountLike(node))) return;
       if (Array.isArray(node)) {
-        var items = node.slice(0, 200);
+        var items = node.slice(0, 300);
         if (ACCOUNT_PARENT.test(String(parentKey || ''))) {
           items = items.filter(function (it) { return it && typeof it === 'object' && flagValue(it, true); });
           if (items.length !== 1) return; /* ambiguous active account: nothing */
@@ -229,25 +274,29 @@
         items.forEach(function (it) { walk(it, depth + 1, parentKey, inFav); });
         return;
       }
-      if (inFav === true || explicitFavFlag(node) ||
-          (inFav === 'gated' && (canonName(node.type || node.category || node.tag || '') === 'home' ||
-            canonName(node.type || node.category || node.tag || '') === 'work' ||
-            canonName(nameOf(node)) === 'home' || canonName(nameOf(node)) === 'work'))) add(node);
-      Object.keys(node).slice(0, 60).forEach(function (k) {
+      var gatedEligible = inFav === 'gated' && (!!savedKindOf(node) || !!customLabelOf(node) ||
+        canonName(nameOf(node)) === 'home' || canonName(nameOf(node)) === 'work');
+      if (inFav === true || explicitFavFlag(node) || gatedEligible) add(node);
+      else if (inFav === 'gated' && coordsOf(node) && nameOf(node)) {
+        stats.candidates++; skip('gated');
+      }
+      Object.keys(node).slice(0, 100).forEach(function (k) {
         if (SENSITIVE.test(k) || REJECT.indexOf(k.toLowerCase().replace(/[^a-z_]/g, '')) >= 0) return;
         var nk = normKey(k);
         if (NON_FAV.test(nk)) return;
         if (FAV_SINGLES.indexOf(nk) >= 0) {
-          add(node[k], (nk === 'homeaddress' || nk === 'home') ? 'خانه' : (nk === 'workaddress' || nk === 'work') ? 'محل کار' : '');
+          add(node[k], (nk.indexOf('home') === 0) ? 'خانه' : (nk.indexOf('work') === 0) ? 'محل کار' : '');
           return;
         }
         walk(node[k], depth + 1, k, FAV_COLLECTIONS.indexOf(nk) >= 0 ? true :
-          (nk === 'addresses' || nk === 'saved') ? 'gated' : inFav);
+          inFav === true ? true : (nk === 'addresses' || nk === 'saved' || nk === 'addresslist') ? 'gated' : inFav);
       });
     }
     walk(json, 0, '', false);
-    return out.slice(0, max || 30);
+    stats.imported = out.length;
+    return { places: out, stats: stats };
   }
+  function extractFavorites(json, max) { return extractFavoritesReport(json, max).places; }
   function validImportPayload(p, service, now) {
     if (!p || p.v !== 1 || p.kind !== 'import' || p.stage !== service) return false;
     if (!p.at || Math.abs((now || Date.now()) - p.at) > 15 * 60 * 1000) return false;
@@ -268,7 +317,8 @@
     module.exports = { validPoints: validPoints, b64e: b64e, b64d: b64d, serviceForHost: serviceForHost,
       validPayload: validPayload, snappBody: snappBody, tapsiBody: tapsiBody,
       parseSnapp: parseSnapp, parseTapsi: parseTapsi, nextUrl: nextUrl,
-      extractFavorites: extractFavorites, validImportPayload: validImportPayload,
+      extractFavorites: extractFavorites, extractFavoritesReport: extractFavoritesReport,
+      sameFavorite: sameFavorite, validImportPayload: validImportPayload,
       importNextUrl: importNextUrl };
     return;
   }
@@ -276,7 +326,7 @@
   /* ---------- page side ---------- */
   var SERVICE = serviceForHost(location.hostname);
   if (!SERVICE) return;
-  var SCRIPT_VERSION = '۱.۵';
+  var SCRIPT_VERSION = '۱.۶';
   var FA_NAME = SERVICE === 'snapp' ? 'اسنپ' : 'تپسی';
   var FA = '۰۱۲۳۴۵۶۷۸۹';
   function faNum(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '٬').replace(/\d/g, function (d) { return FA[d]; }); }
@@ -455,8 +505,12 @@
   /* ---------- favorite import: watch THIS session's network only ---------- */
   var importFound = [];
   var importEpoch = null;
-  var importDiag = { scanned: 0, json: 0, hinted: 0, found: 0, uiClicked: false, uiAttempts: 0,
-    hintKeys: [], paths: [] };
+  var importDiag = { scanned: 0, json: 0, hinted: 0, found: 0, candidates: 0, imported: 0,
+    skipped: 0, skipReasons: {}, uiClicked: false, uiAttempts: 0, hintKeys: [], paths: [] };
+  function noteSkip(reason, count) {
+    importDiag.skipped += count || 1;
+    importDiag.skipReasons[reason] = (importDiag.skipReasons[reason] || 0) + (count || 1);
+  }
   function diagPath(url) {
     try {
       var u = new URL(url, location.href);
@@ -518,13 +572,18 @@
       else if (!generic(epoch)) { importFound = []; importEpoch = epoch; } /* real account switch */
       /* epoch generic after real: keep the real epoch and found places */
     }
-    extractFavorites(json).forEach(function (p) {
-      var dup = importFound.some(function (e) {
-        var dLat = (e.lat - p.lat) * 111000, dLng = (e.lng - p.lng) * 90000;
-        return Math.sqrt(dLat * dLat + dLng * dLng) < 80;
-      });
-      if (!dup && importFound.length < 30) { importFound.push(p); importDiag.found = importFound.length; }
+    var report = extractFavoritesReport(json, 60);
+    importDiag.candidates += report.stats.candidates;
+    Object.keys(report.stats.reasons).forEach(function (reason) {
+      if (report.stats.reasons[reason]) noteSkip(reason, report.stats.reasons[reason]);
     });
+    report.places.forEach(function (p) {
+      if (importFound.some(function (e) { return sameFavorite(e, p); })) { noteSkip('duplicate'); return; }
+      if (importFound.length >= 60) { noteSkip('cap'); return; }
+      importFound.push(p);
+    });
+    importDiag.found = importFound.length;
+    importDiag.imported = importFound.length;
   }
   function hookNetwork() {
     if (window.__arzanHooked) return;
@@ -611,7 +670,9 @@
       var remain = Math.max(0, Math.ceil((WAIT_MS - elapsed) / 1000));
       return 'در حال خواندن مکان‌های منتخب ' + FA_NAME + ' از حساب فعالت…' +
         '<br>پاسخ شبکه دیده‌شده: ' + faNum(importDiag.scanned) +
-        ' · منتخب پیدا‌شده: ' + faNum(importFound.length) +
+        ' · نامزد منتخب: ' + faNum(importDiag.candidates) +
+        ' · واردشده: ' + faNum(importFound.length) +
+        ' · ردشده: ' + faNum(importDiag.skipped) +
         '<br><b>تا ' + faNum(remain) + ' ثانیه دیگر خودکار ادامه می‌دهیم</b> (' +
         (SERVICE === 'snapp' ? 'بعدش تپسی' : 'بعدش بازگشت به ArzānRo') +
         ')؛ دستت به چیزی نزن. اگر وارد نشده‌ای، همین‌جا وارد شو؛ زنجیره نمی‌ایستد و دلیلش را برمی‌گرداند.';
@@ -640,6 +701,8 @@
         : 'no-explicit-favorites';
       var diag = { scanned: importDiag.scanned, json: importDiag.json,
         hinted: importDiag.hinted, found: places.length,
+        candidates: importDiag.candidates, imported: places.length,
+        skipped: importDiag.skipped, skipReasons: importDiag.skipReasons,
         uiClicked: importDiag.uiClicked, reason: reason,
         signedIn: guess === true ? 'yes' : guess === false ? 'no' : 'unknown',
         waitedMs: Date.now() - started,
@@ -664,7 +727,9 @@
         body += '<div>' + importReasonFa(reason) + '</div>' +
           '<div style="font-size:13px;color:#5B726C">پاسخ شبکه: ' + faNum(diag.scanned) +
           ' · پاسخ منتخب‌نما: ' + faNum(diag.hinted) +
-          ' · پیدا‌شده: ' + faNum(diag.found) + '</div>' +
+          ' · نامزد: ' + faNum(diag.candidates) +
+          ' · واردشده: ' + faNum(diag.imported) +
+          ' · ردشده: ' + faNum(diag.skipped) + '</div>' +
           '<button id="arzanro-retry" style="' + BTN2 + '">دوباره بخوان</button>';
       }
       /* Chain ALWAYS continues (even 0 found / auth) unless user cancels;
@@ -696,7 +761,7 @@
       importCtl.retry = function () {
         clearTimeout(navTimer); clearInterval(countTimer);
         importFound = []; importEpoch = null;
-        importDiag = { scanned: 0, json: 0, hinted: 0, found: 0, uiClicked: false, uiAttempts: 0, hintKeys: [], paths: [] };
+        importDiag = { scanned: 0, json: 0, hinted: 0, found: 0, candidates: 0, imported: 0, skipped: 0, skipReasons: {}, uiClicked: false, uiAttempts: 0, hintKeys: [], paths: [] };
         try {
           sessionStorage.setItem('arzanro:import', JSON.stringify(
             Object.assign({}, p, { at: Date.now() })));
@@ -750,9 +815,9 @@
       if (el) el.innerHTML = statusLine();
       lastPanelHtml = waitHtml(); /* keep-alive copy stays current + delegated */
       var elapsed = Date.now() - started;
-      if (!importFound.length && elapsed > 4000) tryOpenFavoritesUi();
+      if (elapsed > 4000) tryOpenFavoritesUi();
       if (!importFound.length && elapsed > 12000) tryOpenFavoritesUi();
-      if (importFound.length && elapsed > 3000 && Date.now() - lastFoundAt > 1500) return finish();
+      if (importFound.length && elapsed > 6000 && Date.now() - lastFoundAt > 3000) return finish();
       if (elapsed > WAIT_MS) return finish();
       setTimeout(tick, 500);
     };

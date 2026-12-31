@@ -578,8 +578,8 @@
    * responses. Page storage and place-shaped suggested/recent/public
    * data are refused; manual pick remains the fallback. */
   var IMPORT_MIN_GAP_MS = 30000;    // one import run per 30 s at most
-  var IMPORT_MAX_PLACES = 30;
-  var PLACE_DEDUPE_M = 80;          // same place if closer than this
+  var IMPORT_MAX_PLACES = 60;
+  var PLACE_DEDUPE_M = 25;          // near-identical coords only, with same name+service
   // Iran-ish bounding box: saved places outside it are not his taxi places.
   function iranishPoint(p) {
     var c = cleanPoint(p);
@@ -650,7 +650,6 @@
   function isJunkPlaceName(name) {
     var s = String(name == null ? '' : name).replace(/\s+/g, ' ').trim();
     if (!s) return true;
-    if (/[\\/]/.test(s)) return true;               // path-like
     if (/:\/\//.test(s) || /^www\./i.test(s)) return true; // URL
     if (/\.mbtiles\b/i.test(s)) return true;
     if (!/\s/.test(s) &&
@@ -663,11 +662,11 @@
     return GENERIC_PLACE_NAMES.indexOf(canonicalPlaceName(s)) >= 0;
   }
   function cleanPlaceName(s, allowJunk) {
-    s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
-    if (!s || s.length > 60) return '';
+    s = String(s == null ? '' : s).replace(/[\\\/]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!s) return '';
     if (/^[\d۰-۹\s+\-()]+$/.test(s)) return ''; // phone/number-like, not a name
     if (!allowJunk && isJunkPlaceName(s)) return '';
-    return s;
+    return s.slice(0, 60).trim();
   }
   function cleanPlaceAddress(s) {
     s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
@@ -700,9 +699,13 @@
   }
   function samePlace(a, b) {
     if (!a || !b) return false;
-    if (distanceM(a, b) < PLACE_DEDUPE_M) return true;
     var ca = canonicalPlaceName(a.name), cb = canonicalPlaceName(b.name);
-    return !!ca && ca === cb && distanceM(a, b) < 2000;
+    if (!ca || ca !== cb || distanceM(a, b) > PLACE_DEDUPE_M) return false;
+    var as = Array.isArray(a.sources) ? a.sources : (a.source ? [a.source] : []);
+    var bs = Array.isArray(b.sources) ? b.sources : (b.source ? [b.source] : []);
+    if (a.manual || b.manual) return true;
+    if (!as.length || !bs.length) return true; /* same extraction context */
+    return as.some(function (x) { return bs.indexOf(x) >= 0; });
   }
   function mergeTwoPlaces(a, b) {
     var out = cleanImportedPlace(a);
@@ -932,16 +935,19 @@
   function coordsOf(obj) {
     if (!obj || typeof obj !== 'object') return null;
     var direct = iranishPoint({
-      lat: obj.lat != null ? obj.lat : obj.latitude,
-      lng: obj.lng != null ? obj.lng : (obj.lon != null ? obj.lon : obj.longitude)
+      lat: obj.lat != null ? obj.lat : (obj.latitude != null ? obj.latitude : obj.y),
+      lng: obj.lng != null ? obj.lng : (obj.lon != null ? obj.lon :
+        (obj.long != null ? obj.long : (obj.longitude != null ? obj.longitude : obj.x)))
     });
     if (direct) return direct;
     var nests = [obj.location, obj.position, obj.point, obj.coordinate,
-      obj.coordinates, obj.geo, obj.center];
+      obj.coordinates, obj.geo, obj.center, obj.geoPoint, obj.geopoint,
+      obj.latLng, obj.latlng, obj.coords, obj.place, obj.addressPoint];
     for (var i = 0; i < nests.length; i++) {
       var n = nests[i];
       if (Array.isArray(n) && n.length >= 2) {
-        var p = iranishPoint({ lat: n[1], lng: n[0] }); // GeoJSON [lng, lat]
+        var p = iranishPoint({ lat: n[1], lng: n[0] }) ||
+          iranishPoint({ lat: n[0], lng: n[1] }); // GeoJSON or [lat,lng]
         if (p) return p;
       } else if (n && typeof n === 'object') {
         var q = coordsOf(n);
@@ -950,10 +956,15 @@
     }
     return null;
   }
+  function customLabelOf(obj) {
+    return cleanPlaceName(obj.alias || obj.customName || obj.custom_name ||
+      obj.tagName || obj.nickname || obj.addressTitle || obj.addressName ||
+      obj.favoriteName || obj.favouriteName || obj.savedName || obj.placeName ||
+      obj.placeLabel || obj.labelName || '');
+  }
   function nameOf(obj) {
-    var raw = obj.name || obj.title || obj.label || obj.displayName ||
-      obj.display_name || '';
-    var name = cleanPlaceName(raw);
+    var name = customLabelOf(obj) || cleanPlaceName(obj.name || obj.title ||
+      obj.label || obj.displayName || obj.display_name || obj.caption || '');
     if (name) return name;
     var type = String(obj.type || obj.category || obj.tag || obj.kind || '');
     var kind = placeKind(type);
@@ -961,9 +972,19 @@
     if (kind === 'work') return 'محل کار';
     return '';
   }
+  function savedKindOf(obj) {
+    var raw = String(obj.type || obj.category || obj.tag || obj.kind || '')
+      .toLowerCase().replace(/[^a-z]/g, '');
+    if (placeKind(raw) === 'home' || raw === 'home') return 'home';
+    if (placeKind(raw) === 'work' || raw === 'work') return 'work';
+    if (['custom','other','favorite','favourite','saved','pinned','starred','personal']
+        .indexOf(raw) >= 0) return 'custom';
+    return '';
+  }
   function addressOf(obj) {
     return cleanPlaceAddress(obj.address || obj.fullAddress ||
-      obj.full_address || obj.description || obj.subtitle || '');
+      obj.full_address || obj.formattedAddress || obj.formatted_address ||
+      obj.description || obj.subtitle || '');
   }
   /* Recursively collect place-shaped objects: a name/title/label (or a
    * home/work type) AND Iran-ish coordinates, with optional address.
@@ -1001,16 +1022,23 @@
   }
   var FAVORITE_COLLECTION_KEYS = ['favorites','favourites','favoriteplaces',
     'favouriteplaces','savedplaces','savedaddresses','favoriteaddresses',
-    'favouriteaddresses','bookmarkedplaces','addressbook'];
+    'favouriteaddresses','bookmarkedplaces','addressbook','savedlocations',
+    'favoritelocations','favouritelocations','bookmarkedlocations','bookmarks',
+    'pinnedplaces','pinnedlocations','starredplaces','starredlocations',
+    'myplaces','myaddresses','userplaces','useraddresses','favoriteaddresslist',
+    'favouriteaddresslist','savedaddresslist'];
   var FAVORITE_SINGLE_KEYS = ['homeaddress','workaddress','favoriteaddress',
-    'favouriteaddress','savedaddress'];
+    'favouriteaddress','savedaddress','home','work','homeplace','workplace',
+    'homelocation','worklocation','favoriteplace','favouriteplace','savedplace',
+    'pinnedplace'];
   var NON_FAVORITE_CONTEXT = /^(suggested|suggestions|recommended|recent|recents|history|search|results|popular|nearby|public|venues|poi|places|locations|destinations|origins|rides|trips|orders)$/i;
   function normKey(k) { return String(k || '').toLowerCase().replace(/[^a-z]/g, ''); }
   function explicitFavoriteFlag(node) {
     return Object.keys(node || {}).some(function (k) {
       var n = normKey(k);
       return ['isfavorite','isfavourite','favorite','favourite','issaved',
-        'saved','isbookmarked','bookmarked'].indexOf(n) >= 0 &&
+        'saved','isbookmarked','bookmarked','ispinned','pinned','isstarred',
+        'starred'].indexOf(n) >= 0 &&
         (node[k] === true || String(node[k]).toLowerCase() === 'true');
     });
   }
@@ -1022,11 +1050,12 @@
   function extractPlaces(json, max) {
     var out = [];
     var seen = typeof WeakSet === 'function' ? new WeakSet() : null;
-    var budget = 4000;
+    var budget = 20000;
     function add(node, forcedName) {
       if (!node || typeof node !== 'object' || Array.isArray(node)) return;
       if (hasRejectKey(node)) return;
       var name = forcedName || nameOf(node);
+      if (!name && addressOf(node)) name = cleanPlaceName(addressOf(node).split(/[،,]/)[0]);
       var point = name ? coordsOf(node) : null;
       if (!name || !point) return;
       var place = cleanImportedPlace({ name: name, address: addressOf(node),
@@ -1036,14 +1065,14 @@
       }
     }
     function walk(node, depth, parentKey, inFavorites) {
-      if (!node || typeof node !== 'object' || depth > 8 || budget-- <= 0) return;
+      if (!node || typeof node !== 'object' || depth > 10 || budget-- <= 0) return;
       if (seen) {
         if (seen.has(node)) return;
         seen.add(node);
       }
       if (inactiveAccountBranch(node, parentKey)) return;
       if (Array.isArray(node)) {
-        var items = node.slice(0, 200);
+        var items = node.slice(0, 300);
         if (ACCOUNT_PARENT_KEY.test(String(parentKey || ''))) {
           items = items.filter(function (item) {
             return item && typeof item === 'object' && flagValue(item, true);
@@ -1053,21 +1082,26 @@
         items.forEach(function (item) { walk(item, depth + 1, parentKey, inFavorites); });
         return;
       }
-      if (inFavorites) add(node);
-      else if (explicitFavoriteFlag(node)) add(node);
-      Object.keys(node).slice(0, 60).forEach(function (k) {
+      var gatedEligible = inFavorites === 'gated' && (!!savedKindOf(node) ||
+        !!customLabelOf(node) || placeKind(nameOf(node)) === 'home' ||
+        placeKind(nameOf(node)) === 'work');
+      if (inFavorites === true || explicitFavoriteFlag(node) || gatedEligible) add(node);
+      Object.keys(node).slice(0, 100).forEach(function (k) {
         if (isSensitiveKey(k) ||
             REJECT_KEYS.indexOf(k.toLowerCase().replace(/[^a-z_]/g, '')) >= 0) return;
         var nk = normKey(k);
         if (NON_FAVORITE_CONTEXT.test(nk)) return;
         var child = node[k];
         if (FAVORITE_SINGLE_KEYS.indexOf(nk) >= 0) {
-          add(child, nk === 'homeaddress' ? 'خانه'
-            : nk === 'workaddress' ? 'محل کار' : '');
+          add(child, nk.indexOf('home') === 0 ? 'خانه'
+            : nk.indexOf('work') === 0 ? 'محل کار' : '');
           return;
         }
         walk(child, depth + 1, k,
-          inFavorites || FAVORITE_COLLECTION_KEYS.indexOf(nk) >= 0);
+          FAVORITE_COLLECTION_KEYS.indexOf(nk) >= 0 ? true :
+          inFavorites === true ? true :
+          (nk === 'addresses' || nk === 'saved' || nk === 'addresslist') ? 'gated' :
+          inFavorites);
       });
     }
     walk(json, 0, '', false);

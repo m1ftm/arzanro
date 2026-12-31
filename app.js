@@ -30,20 +30,20 @@
     if (!r || !r.at || r.at > (now || Date.now()) + 15 * 60 * 1000) return false;
     return validResult(r, r.at);
   }
+  function validImportedPlace(p, id) {
+    return !!(p && typeof p.name === 'string' && p.name.length <= 60 &&
+      isFinite(+p.lat) && +p.lat >= 24 && +p.lat <= 40.5 &&
+      isFinite(+p.lng) && +p.lng >= 44 && +p.lng <= 63.5 &&
+      Array.isArray(p.provenance) && p.provenance.some(function (e) {
+        return e && e.v === 2 && e.service === id && e.method === 'network' && e.kind === 'favorite'; }));
+  }
   function validPlacesResult(r, now) {
     if (!r || r.v !== 1 || !r.results) return false;
     if (!r.at || Math.abs((now || Date.now()) - r.at) > 15 * 60 * 1000) return false;
     return ['snapp', 'tapsi'].every(function (id) {
       var s = r.results[id]; if (!s) return true;
       if (['ok', 'auth', 'uncertain'].indexOf(s.status) < 0) return false;
-      if (!Array.isArray(s.places) || s.places.length > 30) return false;
-      return s.places.every(function (p) {
-        return p && typeof p.name === 'string' && p.name.length <= 60 &&
-          isFinite(+p.lat) && +p.lat >= 24 && +p.lat <= 40.5 &&
-          isFinite(+p.lng) && +p.lng >= 44 && +p.lng <= 63.5 &&
-          Array.isArray(p.provenance) && p.provenance.some(function (e) {
-            return e && e.v === 2 && e.service === id && e.method === 'network' && e.kind === 'favorite'; });
-      });
+      return Array.isArray(s.places) && s.places.length <= 60;
     });
   }
   /* Union of sanitized place lists (primary+backup+legacy+IDB+transfer):
@@ -53,28 +53,30 @@
     (lists || []).forEach(function (list) {
       if (Array.isArray(list) && list.length) out = C.mergeImportedPlaces(out, list, null);
     });
-    return out.slice(0, 30);
+    return out.slice(0, 60);
   }
   /* An empty save must never wipe a non-empty store (stale read, IDB race,
    * pageshow restore). Only an explicit user delete may empty the list. */
   function blockEmptySave(next, existing, allowEmpty) {
     return !(next && next.length) && !!(existing && existing.length) && !allowEmpty;
   }
+  function validTransferPlace(pl) {
+    return !!(pl && typeof pl.name === 'string' && pl.name.length <= 60 &&
+      isFinite(+pl.lat) && +pl.lat >= 24 && +pl.lat <= 40.5 &&
+      isFinite(+pl.lng) && +pl.lng >= 44 && +pl.lng <= 63.5 &&
+      (!!pl.manual || (Array.isArray(pl.provenance) && pl.provenance.some(function (e) {
+        return e && e.v === 2 && (e.service === 'snapp' || e.service === 'tapsi') &&
+          e.method === 'network' && e.kind === 'favorite'; }))));
+  }
   function validTransfer(r, now) {
     if (!r || r.v !== 1 || r.kind !== 'transfer' || !Array.isArray(r.places) ||
-        !r.places.length || r.places.length > 30) return false;
+        !r.places.length || r.places.length > 60) return false;
     if (!r.at || Math.abs((now || Date.now()) - r.at) > 7 * 24 * 3600 * 1000) return false;
-    return r.places.every(function (pl) {
-      return pl && typeof pl.name === 'string' && pl.name.length <= 60 &&
-        isFinite(+pl.lat) && +pl.lat >= 24 && +pl.lat <= 40.5 &&
-        isFinite(+pl.lng) && +pl.lng >= 44 && +pl.lng <= 63.5 &&
-        (!!pl.manual || (Array.isArray(pl.provenance) && pl.provenance.some(function (e) {
-          return e && e.v === 2 && (e.service === 'snapp' || e.service === 'tapsi') &&
-            e.method === 'network' && e.kind === 'favorite'; })));
-    });
+    return r.places.some(validTransferPlace);
   }
   if (typeof module === 'object' && module.exports) {
-    module.exports = { b64e: b64e, b64d: b64d, validResult: validResult, validStoredResult: validStoredResult, validPlacesResult: validPlacesResult, faNum: faNum, unionPlaces: unionPlaces, blockEmptySave: blockEmptySave, validTransfer: validTransfer };
+    module.exports = { b64e: b64e, b64d: b64d, validResult: validResult, validStoredResult: validStoredResult, validPlacesResult: validPlacesResult, faNum: faNum, unionPlaces: unionPlaces, blockEmptySave: blockEmptySave, validTransfer: validTransfer,
+      validImportedPlace: validImportedPlace, validTransferPlace: validTransferPlace };
     return;
   }
 
@@ -169,12 +171,12 @@
     var existing = readAllPlaces();
     if (blockEmptySave(p, existing, opts.allowEmpty)) {
       /* Refuse to wipe: rewrite the surviving union everywhere instead. */
-      var keepJson = JSON.stringify(existing.slice(0, 30));
+      var keepJson = JSON.stringify(existing.slice(0, 60));
       store(PLACES_KEY, keepJson); store(PLACES_BACKUP_KEY, keepJson);
       idbPlaces('put', keepJson);
       return false;
     }
-    var list = (p || []).slice(0, 30);
+    var list = (p || []).slice(0, 60);
     var json = JSON.stringify(list);
     store(PLACES_KEY, json);
     store(PLACES_BACKUP_KEY, json);
@@ -198,16 +200,29 @@
    * land in Safari storage and the home icon looks empty. Bridge: copy a
    * transfer link here, paste it in Settings inside the other entry. */
   function transferCode() {
-    return b64e({ v: 1, kind: 'transfer', at: Date.now(), places: places() });
+    var slim = places().map(function (p) {
+      var o = { name: p.name, lat: Math.round(p.lat * 1e6) / 1e6,
+        lng: Math.round(p.lng * 1e6) / 1e6, sources: p.sources || [],
+        provenance: p.provenance || [] };
+      if (p.address) o.address = p.address;
+      if (p.manual) o.manual = true;
+      if (p.starred) o.starred = true;
+      return o;
+    });
+    return b64e({ v: 1, kind: 'transfer', at: Date.now(), places: slim });
   }
   function applyTransfer(raw) {
-    var m = /arzanro-transfer=([A-Za-z0-9\-_]+)/.exec(String(raw || ''));
-    var r = b64d(m ? m[1] : String(raw || '').trim());
+    var compact = String(raw || '').replace(/\s+/g, '');
+    var m = /arzanro-transfer=([A-Za-z0-9\-_]+)/.exec(compact);
+    var r = b64d(m ? m[1] : compact);
     if (!validTransfer(r)) { toast('لینک انتقال معتبر نیست یا قدیمی شده؛ دوباره کپی کن.'); return false; }
-    var merged = unionPlaces([places(), parsePlacesRaw(r.places)]);
+    var accepted = r.places.filter(validTransferPlace);
+    var merged = unionPlaces([places(), parsePlacesRaw(accepted)]);
     savePlaces(merged);
     renderPlaces();
-    toast(C.faDigits(merged.length) + ' مکان روی «' + entryModeFa() + '» ذخیره شد ✓');
+    toast(C.faDigits(accepted.length) + ' مکان از لینک آمد؛ جمعاً ' + C.faDigits(merged.length) +
+      ' مکان روی «' + entryModeFa() + '» ذخیره شد ✓' +
+      (accepted.length < r.places.length ? ' (' + C.faDigits(r.places.length - accepted.length) + ' رد شد)' : ''));
     return true;
   }
   function copyTransfer() {
@@ -865,21 +880,33 @@
     ['snapp', 'tapsi'].forEach(function (id) {
       var s = r.results[id]; if (!s) return;
       var d = s.diag && typeof s.diag === 'object' ? s.diag : {};
+      var acceptedPlaces = (s.places || []).filter(function (pl) { return validImportedPlace(pl, id); });
+      var provenanceSkipped = (s.places || []).length - acceptedPlaces.length;
       diag[id] = { scanned: +d.scanned || 0, hinted: +d.hinted || 0,
-        found: +d.found || 0, reason: String(d.reason || s.status),
+        found: +d.found || acceptedPlaces.length,
+        candidates: +d.candidates || 0, imported: acceptedPlaces.length,
+        skipped: (+d.skipped || 0) + provenanceSkipped,
+        skipReasons: (d.skipReasons && typeof d.skipReasons === 'object') ? d.skipReasons : {},
+        reason: String(d.reason || s.status),
         signedIn: String(d.signedIn || 'unknown'), uiClicked: !!d.uiClicked,
         hintKeys: Array.isArray(d.hintKeys) ? d.hintKeys.slice(0, 20) : [],
         paths: Array.isArray(d.paths) ? d.paths.slice(0, 10) : [] };
+      if (provenanceSkipped) diag[id].skipReasons.provenance =
+        (diag[id].skipReasons.provenance || 0) + provenanceSkipped;
       var line;
-      if (s.status === 'ok' && s.places.length) {
-        savePlaces(C.mergeImportedPlaces(places(), s.places, id));
+      if (s.status === 'ok' && acceptedPlaces.length) {
+        savePlaces(C.mergeImportedPlaces(places(), acceptedPlaces, id));
         store('arzanro:loggedIn:' + id, '1');
-        line = C.faDigits(s.places.length) + ' مکان از ' + SVC[id].fa + ' آمد و ذخیره شد';
+        line = C.faDigits(acceptedPlaces.length) + ' مکان از ' + SVC[id].fa + ' آمد و ذخیره شد' +
+          ' (نامزد ' + C.faDigits(diag[id].candidates) +
+          '، ردشده ' + C.faDigits(diag[id].skipped) + ')';
       } else {
         line = SVC[id].fa + ': ' + (reasonFa[diag[id].reason] || 'مکان قطعی پیدا نشد') +
           ' (پاسخ شبکه ' + C.faDigits(diag[id].scanned) +
           '، منتخب‌نما ' + C.faDigits(diag[id].hinted) +
-          '، پیدا‌شده ' + C.faDigits(diag[id].found) + ')';
+          '، نامزد ' + C.faDigits(diag[id].candidates) +
+          '، واردشده ' + C.faDigits(diag[id].imported) +
+          '، ردشده ' + C.faDigits(diag[id].skipped) + ')';
       }
       msgs.push(line);
       status.push('<div><span class="dot ' + id + '"></span>' + esc(line) + '</div>');
@@ -930,16 +957,23 @@
   function importDiagLine(imp, id) {
     var d = imp && imp.diag && imp.diag[id];
     if (!d) return '—';
+    var reasons = d.skipReasons ? Object.keys(d.skipReasons).filter(function (k) {
+      return d.skipReasons[k] > 0;
+    }).map(function (k) { return k + '×' + C.faDigits(d.skipReasons[k]); }).join('، ') : '';
     return 'دلیل ' + d.reason + ' | ورود ' + d.signedIn +
       ' | پاسخ شبکه ' + C.faDigits(d.scanned || 0) +
       ' | منتخب‌نما ' + C.faDigits(d.hinted || 0) +
+      ' | نامزد ' + C.faDigits(d.candidates || 0) +
       ' | پیدا‌شده ' + C.faDigits(d.found || 0) +
+      ' | واردشده ' + C.faDigits(d.imported || 0) +
+      ' | ردشده ' + C.faDigits(d.skipped || 0) +
+      (reasons ? ' (' + reasons + ')' : '') +
       (d.paths && d.paths.length ? ' | مسیرها ' + d.paths.join('، ') : '') +
       (d.hintKeys && d.hintKeys.length ? ' | کلیدها ' + d.hintKeys.join('، ') : '');
   }
   function diagText() {
     var imp = null; try { imp = JSON.parse(store('arzanro:lastImportResult') || 'null'); } catch (e) {}
-    return ['ArzānRo نسخه وب ۱۸ (مثل اندروید ۰.۸.۲)',
+    return ['ArzānRo نسخه وب ۱۹ (مثل اندروید ۰.۸.۲)',
       'اسنپ: ' + (isIn('snapp') ? 'وارد شده‌ای (نشانه محلی)' : 'وارد نشده‌ای') +
       ' | تپسی: ' + (isIn('tapsi') ? 'وارد شده‌ای (نشانه محلی)' : 'وارد نشده‌ای'),
       'مکان‌های ذخیره‌شده: ' + C.faDigits(places().length) + ' روی «' + entryModeFa() + '»' +
@@ -1013,11 +1047,11 @@
     var hadController = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.addEventListener('controllerchange', function () {
       if (!hadController) return;
-      try { if (sessionStorage.getItem('arzanro:swReloaded') === '18') return;
-        sessionStorage.setItem('arzanro:swReloaded', '18'); } catch (e) {}
+      try { if (sessionStorage.getItem('arzanro:swReloaded') === '19') return;
+        sessionStorage.setItem('arzanro:swReloaded', '19'); } catch (e) {}
       location.reload();
     });
-    navigator.serviceWorker.register('sw.js?v=18', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('sw.js?v=19', { updateViaCache: 'none' })
       .then(function (reg) { return reg.update(); }).catch(function () {});
   }
 })();
