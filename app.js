@@ -280,6 +280,17 @@
   })();
   initMap(); renderFields(); renderPlaces(); handleHash();
   if ('serviceWorker' in navigator && /^https:$/.test(location.protocol)) {
-    navigator.serviceWorker.register('sw.js').catch(function () {});
+    var hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (!hadController) return;
+      try {
+        if (sessionStorage.getItem('arzanro:swReloaded') === '4') return;
+        sessionStorage.setItem('arzanro:swReloaded', '4');
+      } catch (e) {}
+      location.reload();
+    });
+    navigator.serviceWorker.register('sw.js?v=4', { updateViaCache: 'none' })
+      .then(function (reg) { return reg.update(); })
+      .catch(function () {});
   }
 })();
