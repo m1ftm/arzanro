@@ -785,7 +785,7 @@
   }
   function diagText() {
     var imp = null; try { imp = JSON.parse(store('arzanro:lastImportResult') || 'null'); } catch (e) {}
-    return ['ArzānRo نسخه وب ۱۵ (مثل اندروید ۰.۸.۲)',
+    return ['ArzānRo نسخه وب ۱۶ (مثل اندروید ۰.۸.۲)',
       'اسنپ: ' + (isIn('snapp') ? 'وارد شده‌ای (نشانه محلی)' : 'وارد نشده‌ای') +
       ' | تپسی: ' + (isIn('tapsi') ? 'وارد شده‌ای (نشانه محلی)' : 'وارد نشده‌ای'),
       'مکان‌های ذخیره‌شده: ' + C.faDigits(places().length),
@@ -851,7 +851,7 @@
         sessionStorage.setItem('arzanro:swReloaded', '15'); } catch (e) {}
       location.reload();
     });
-    navigator.serviceWorker.register('sw.js?v=15', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('sw.js?v=16', { updateViaCache: 'none' })
       .then(function (reg) { return reg.update(); }).catch(function () {});
   }
 })();

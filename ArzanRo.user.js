@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ArzānRo
 // @description  قیمت و مکان‌های منتخب اسنپ و تپسی را با نشست خودت در صفحه رسمی می‌خواند و به ArzānRo برمی‌گرداند؛ سفر درخواست نمی‌کند.
-// @version      1.4.0
+// @version      1.5.0
 // @match        https://app.snapp.taxi/*
 // @match        https://app.tapsi.cab/*
 // @run-at       document-start
@@ -276,7 +276,7 @@
   /* ---------- page side ---------- */
   var SERVICE = serviceForHost(location.hostname);
   if (!SERVICE) return;
-  var SCRIPT_VERSION = '۱.۴';
+  var SCRIPT_VERSION = '۱.۵';
   var FA_NAME = SERVICE === 'snapp' ? 'اسنپ' : 'تپسی';
   var FA = '۰۱۲۳۴۵۶۷۸۹';
   function faNum(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '٬').replace(/\d/g, function (d) { return FA[d]; }); }
@@ -455,7 +455,7 @@
   /* ---------- favorite import: watch THIS session's network only ---------- */
   var importFound = [];
   var importEpoch = null;
-  var importDiag = { scanned: 0, json: 0, hinted: 0, found: 0, uiClicked: false,
+  var importDiag = { scanned: 0, json: 0, hinted: 0, found: 0, uiClicked: false, uiAttempts: 0,
     hintKeys: [], paths: [] };
   function diagPath(url) {
     try {
@@ -480,7 +480,7 @@
   function sessionFingerprint() {
     var raw = authHeader() || '';
     if (!raw && SERVICE === 'tapsi') { try { raw = document.cookie || ''; } catch (e) {} }
-    if (!raw) return signedInGuess() === true ? 'signed-in' : 'signed-out';
+    if (!raw) { var g = signedInGuess(); return g === true ? 'signed-in' : g === false ? 'signed-out' : 'unknown-session'; }
     var h = 2166136261;
     for (var i = 0; i < raw.length; i++) { h ^= raw.charCodeAt(i); h = Math.imul(h, 16777619); }
     return 's' + (h >>> 0);
@@ -490,7 +490,9 @@
       var v = lsGet('isSignedIn');
       return v === 'true' ? true : v === 'false' ? false : null;
     }
-    return !!authHeader();
+    /* No token found only means the key guess failed; it does NOT prove
+     * logged-out. Unknown must never stop the chain (v1.5 fix). */
+    return authHeader() ? true : null;
   }
   function ownHost(url) {
     try {
@@ -510,7 +512,12 @@
     var epoch = sessionFingerprint();
     if (epoch === 'signed-out') return; /* no active-session attribution */
     if (importEpoch === null) importEpoch = epoch;
-    if (epoch !== importEpoch) { importFound = []; importEpoch = epoch; } /* account switch */
+    if (epoch !== importEpoch) {
+      var generic = function (e) { return e === 'unknown-session' || e === 'signed-in'; };
+      if (generic(importEpoch) && !generic(epoch)) importEpoch = epoch; /* token appeared: keep found */
+      else if (!generic(epoch)) { importFound = []; importEpoch = epoch; } /* real account switch */
+      /* epoch generic after real: keep the real epoch and found places */
+    }
     extractFavorites(json).forEach(function (p) {
       var dup = importFound.some(function (e) {
         var dLat = (e.lat - p.lat) * 111000, dLng = (e.lng - p.lng) * 90000;
@@ -563,7 +570,8 @@
       'no-explicit-favorites': 'پاسخ‌های شبکه‌ی این صفحه هیچ منتخب صریحی (favorites/savedAddresses/خانه/محل کار) نداشت؛ پیشنهاد و سفر عمداً وارد نمی‌شود.' }[reason] || reason;
   }
   function tryOpenFavoritesUi() {
-    if (importDiag.uiClicked || !document.body) return;
+    if (!document.body || importDiag.uiAttempts >= 2) return;
+    importDiag.uiAttempts++;
     var els = document.querySelectorAll('button,[role="button"],a,li,div,span');
     for (var i = 0; i < els.length; i++) {
       var e = els[i];
@@ -578,28 +586,57 @@
       }
     }
   }
+  /* Import control via delegation: SPA re-renders may recreate the panel
+   * from lastPanelHtml, which would drop direct handlers; delegation on
+   * document keeps cancel/skip/next/retry working regardless. */
+  var importCtl = null;
+  document.addEventListener('click', function (e) {
+    if (!importCtl || !e.target || !e.target.id) return;
+    var id = e.target.id;
+    if (id === 'arzanro-cancel-wait') { e.preventDefault(); importCtl.cancelWait(); }
+    else if (id === 'arzanro-skip') { e.preventDefault(); importCtl.finish(); }
+    else if (id === 'arzanro-cancel') { e.preventDefault(); importCtl.cancelNav(); }
+    else if (id === 'arzanro-next') { e.preventDefault(); importCtl.goNext(); }
+    else if (id === 'arzanro-retry') { e.preventDefault(); importCtl.retry(); }
+    else if (id === 'arzanro-close') { e.preventDefault(); importCtl.close(); }
+  }, true);
+
   function runImport(p) {
     hookNetwork();
-    var started = Date.now(), lastFoundAt = 0, lastCount = importFound.length, finished = false;
+    var started = Date.now(), lastFoundAt = 0, lastCount = importFound.length;
+    var finished = false, cancelled = false, navTimer = 0, countTimer = 0, navigated = false;
+    var WAIT_MS = 20000;
     var statusLine = function () {
-      var secs = Math.round((Date.now() - started) / 1000);
-      return 'در حال خواندن مکان‌های منتخب ' + FA_NAME + ' از حساب فعالت… (' + faNum(secs) + ' ثانیه)' +
+      var elapsed = Date.now() - started;
+      var remain = Math.max(0, Math.ceil((WAIT_MS - elapsed) / 1000));
+      return 'در حال خواندن مکان‌های منتخب ' + FA_NAME + ' از حساب فعالت…' +
         '<br>پاسخ شبکه دیده‌شده: ' + faNum(importDiag.scanned) +
         ' · منتخب پیدا‌شده: ' + faNum(importFound.length) +
-        '<br>اگر وارد نشده‌ای، همین‌جا وارد شو؛ دستت به چیزی نزن، خودش ادامه می‌دهد.';
+        '<br><b>تا ' + faNum(remain) + ' ثانیه دیگر خودکار ادامه می‌دهیم</b> (' +
+        (SERVICE === 'snapp' ? 'بعدش تپسی' : 'بعدش بازگشت به ArzānRo') +
+        ')؛ دستت به چیزی نزن. اگر وارد نشده‌ای، همین‌جا وارد شو؛ زنجیره نمی‌ایستد و دلیلش را برمی‌گرداند.';
     };
-    onReady(function () {
-      panel('<b style="font-size:17px">ArzānRo · اسکریپت ' + SCRIPT_VERSION + '</b>' +
-        '<div id="arzanro-import-status">' + statusLine() + '</div>');
-    });
+    var waitHtml = function () {
+      return '<b style="font-size:17px">ArzānRo · اسکریپت ' + SCRIPT_VERSION + '</b>' +
+        '<div id="arzanro-import-status">' + statusLine() + '</div>' +
+        '<button id="arzanro-skip" style="' + BTN + ';margin-top:10px">همین حالا ادامه بده ‹</button>' +
+        '<button id="arzanro-cancel-wait" style="' + BTN2 + '">لغو زنجیره</button>';
+    };
+    onReady(function () { if (!finished && !cancelled) panel(waitHtml()); });
+
     var finish = function () {
-      if (finished) return; finished = true;
+      if (finished || cancelled) return; finished = true;
       var epoch = sessionFingerprint();
       var guess = signedInGuess();
-      var signedOut = epoch === 'signed-out' || guess === false;
-      var places = (!signedOut && epoch === importEpoch) ? importFound : [];
+      /* Only an explicit signed-out signal counts as auth. Unknown session
+       * (token key guess failed) never discards places and never stops. */
+      var signedOut = guess === false;
+      var generic = function (e) { return e === 'unknown-session' || e === 'signed-in' || e === 'signed-out'; };
+      var epochMismatch = !generic(epoch) && !generic(importEpoch) && epoch !== importEpoch;
+      var places = (!signedOut && !epochMismatch) ? importFound : [];
       var reason = places.length ? 'ok'
-        : signedOut ? (guess === false ? 'auth' : 'session-not-detected')
+        : signedOut ? 'auth'
+        : epochMismatch ? 'session-not-detected'
         : 'no-explicit-favorites';
       var diag = { scanned: importDiag.scanned, json: importDiag.json,
         hinted: importDiag.hinted, found: places.length,
@@ -628,64 +665,99 @@
           '<div style="font-size:13px;color:#5B726C">پاسخ شبکه: ' + faNum(diag.scanned) +
           ' · پاسخ منتخب‌نما: ' + faNum(diag.hinted) +
           ' · پیدا‌شده: ' + faNum(diag.found) + '</div>' +
-          (reason === 'no-explicit-favorites'
-            ? '<div>قدم دستی: بخش «مکان‌های ذخیره‌شده» ' + FA_NAME +
-              ' را باز کن و «دوباره بخوان» را بزن؛ اگر باز نیامد، عیب‌یابی ارزان‌رو را بفرست.</div>' : '') +
           '<button id="arzanro-retry" style="' + BTN2 + '">دوباره بخوان</button>';
       }
-      /* Auto chain like quotes; auth pauses for login. Cancel stops it. */
-      var auto = result.status !== 'auth';
-      if (auto) body += '<div id="arzanro-auto" style="margin-top:8px;color:#0B6E5D;font-weight:700">' +
-        (SERVICE === 'snapp' ? 'خودکار می‌رویم تپسی…' : 'خودکار برمی‌گردیم به ArzānRo…') + '</div>';
+      /* Chain ALWAYS continues (even 0 found / auth) unless user cancels;
+       * the reason travels back to ArzānRo instead of stopping in Snapp. */
+      var auto = true;
+      var goText = SERVICE === 'snapp' ? 'خودکار می‌رویم تپسی…' : 'خودکار برمی‌گردیم به ArzānRo…';
+      body += '<div id="arzanro-auto" style="margin-top:8px;color:#0B6E5D;font-weight:700">' +
+        goText + ' <span id="arzanro-count">۳</span></div>';
       body += '<a id="arzanro-next" href="' + next + '" style="' + BTN + ';margin-top:10px">' + nextLabel + '</a>' +
-        (auto ? '<button id="arzanro-cancel" style="' + BTN2 + '">لغو رفتن خودکار</button>' : '') +
+        '<button id="arzanro-cancel" style="' + BTN2 + '">لغو رفتن خودکار</button>' +
         '<button id="arzanro-close" style="' + BTN2 + '">بستن</button>';
-      onReady(function () {
-        var d = panel(body);
-        var navTimer = 0, navigated = false;
-        function goNext() {
+      importCtl = {
+        finish: finish,
+        goNext: function () {
           if (navigated) return; navigated = true;
-          clearTimeout(navTimer);
+          clearTimeout(navTimer); clearInterval(countTimer);
           location.href = next;
-        }
-        if (auto) navTimer = setTimeout(goNext, 3000);
-        var cancel = d.querySelector('#arzanro-cancel');
-        if (cancel) cancel.onclick = function () {
-          clearTimeout(navTimer);
-          var a = d.querySelector('#arzanro-auto');
+        },
+        cancelNav: function () {
+          clearTimeout(navTimer); clearInterval(countTimer);
+          var a = document.getElementById('arzanro-auto');
           if (a) a.textContent = 'رفتن خودکار لغو شد؛ هر وقت خواستی دکمه‌ی بالا را بزن.';
-          cancel.remove();
-        };
-        var nextLink = d.querySelector('#arzanro-next');
-        if (nextLink) nextLink.onclick = function (e) { e.preventDefault(); goNext(); };
-        var retry = d.querySelector('#arzanro-retry');
-        if (retry) retry.onclick = function () {
-          clearTimeout(navTimer);
-          importFound = []; importEpoch = null;
-          importDiag = { scanned: 0, json: 0, hinted: 0, found: 0, uiClicked: false, hintKeys: [], paths: [] };
-          try {
-            sessionStorage.setItem('arzanro:import', JSON.stringify(
-              Object.assign({}, p, { at: Date.now() })));
-          } catch (e) {}
-          location.reload();
-        };
-        d.querySelector('#arzanro-close').onclick = function () {
-          clearTimeout(navTimer); d.remove();
-        };
+          var c = document.getElementById('arzanro-cancel');
+          if (c) c.remove();
+          lastPanelHtml = (document.getElementById('arzanro-panel') || {}).innerHTML || lastPanelHtml;
+        },
+        cancelWait: function () {}, retry: function () {}, close: function () {}
+      };
+      importCtl.retry = function () {
+        clearTimeout(navTimer); clearInterval(countTimer);
+        importFound = []; importEpoch = null;
+        importDiag = { scanned: 0, json: 0, hinted: 0, found: 0, uiClicked: false, uiAttempts: 0, hintKeys: [], paths: [] };
+        try {
+          sessionStorage.setItem('arzanro:import', JSON.stringify(
+            Object.assign({}, p, { at: Date.now() })));
+        } catch (e) {}
+        location.reload();
+      };
+      importCtl.close = function () {
+        clearTimeout(navTimer); clearInterval(countTimer);
+        var d = document.getElementById('arzanro-panel');
+        if (d) d.remove();
+        lastPanelHtml = '';
+      };
+      onReady(function () {
+        panel(body);
+        var left = 3;
+        countTimer = setInterval(function () {
+          left--;
+          var c = document.getElementById('arzanro-count');
+          if (c && left > 0) c.textContent = faNum(left);
+          if (left <= 0) clearInterval(countTimer);
+        }, 1000);
+        navTimer = setTimeout(function () { importCtl.goNext(); }, 3000);
       });
     };
+
+    importCtl = {
+      finish: finish,
+      goNext: function () { finish(); },
+      cancelNav: function () {},
+      cancelWait: function () {
+        if (finished || cancelled) return; cancelled = true;
+        try { sessionStorage.removeItem('arzanro:import'); } catch (e) {}
+        onReady(function () {
+          panel('<b style="font-size:17px">ArzānRo · اسکریپت ' + SCRIPT_VERSION + '</b>' +
+            '<div>زنجیره‌ی آوردن مکان‌ها لغو شد؛ از ArzānRo هر وقت خواستی دوباره بزن.</div>' +
+            '<button id="arzanro-close" style="' + BTN2 + '">بستن</button>');
+        });
+      },
+      retry: function () {},
+      close: function () {
+        var d = document.getElementById('arzanro-panel');
+        if (d) d.remove();
+        lastPanelHtml = '';
+      }
+    };
+
     var tick = function () {
-      if (finished) return;
+      if (finished || cancelled) return;
       if (importFound.length !== lastCount) { lastCount = importFound.length; lastFoundAt = Date.now(); }
       var el = document.getElementById('arzanro-import-status');
       if (el) el.innerHTML = statusLine();
+      lastPanelHtml = waitHtml(); /* keep-alive copy stays current + delegated */
       var elapsed = Date.now() - started;
-      if (!importFound.length && elapsed > 6000) tryOpenFavoritesUi();
-      if (importFound.length && elapsed > 4000 && Date.now() - lastFoundAt > 2000) return finish();
-      if (elapsed > 20000) return finish();
+      if (!importFound.length && elapsed > 4000) tryOpenFavoritesUi();
+      if (!importFound.length && elapsed > 12000) tryOpenFavoritesUi();
+      if (importFound.length && elapsed > 3000 && Date.now() - lastFoundAt > 1500) return finish();
+      if (elapsed > WAIT_MS) return finish();
       setTimeout(tick, 500);
     };
     setTimeout(tick, 500);
+    setTimeout(finish, WAIT_MS + 500); /* hard guarantee: never stop in Snapp */
   }
 
   /* SPA may strip/redirect the fragment: persist payload, watch hash,
