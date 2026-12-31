@@ -82,6 +82,42 @@ h1{margin:0;font-size:28px;letter-spacing:.2px}.tag{color:#5C7370;font-size:14px
 .setup{margin-top:16px;font-size:14.5px;line-height:1.9;color:#405B57}
 .setup a{color:#0B6E5D;font-weight:700}
 .credit{text-align:center;color:#A7B8B4;font-size:12px;margin-top:18px}
+
+/* full-screen picker (Android parity) */
+body.picking{overflow:hidden}
+body.picking header,body.picking .loginrow,body.picking .loginnote,body.picking .sheet,
+body.picking #verdict,body.picking #cards,body.picking #showSetup,body.picking .credit{display:none!important}
+body.picking #mapwrap{position:fixed;inset:0;z-index:900}
+body.picking #map{height:100%;min-height:0;margin:0;border-radius:0;border:none}
+body.picking .attrib{display:none}
+#centerPin{position:fixed;left:50%;top:42%;transform:translate(-50%,-100%);z-index:960;display:none;
+ flex-direction:column;align-items:center;touch-action:none;cursor:grab}
+body.picking #centerPin{display:flex}
+#centerPin .bubble{background:#2F6BFF;color:#fff;font-weight:700;font-size:14px;border-radius:999px;padding:5px 16px;box-shadow:0 4px 14px rgba(0,0,0,.25)}
+#centerPin .stem{width:3px;height:16px;background:#2F6BFF}
+#centerPin .dotpin{width:18px;height:18px;border-radius:50%;background:#2F6BFF;border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.35)}
+#pickerClose{position:fixed;top:calc(14px + env(safe-area-inset-top));right:14px;z-index:970;display:none;
+ width:52px;height:52px;border-radius:50%;border:1px solid #E7E0D2;background:#fff;font-size:22px;color:#173A36;box-shadow:0 4px 14px rgba(0,0,0,.15)}
+body.picking #pickerClose{display:block}
+#pickerGpsBtn{position:fixed;left:14px;bottom:calc(330px + env(safe-area-inset-bottom));z-index:970;display:none;
+ width:52px;height:52px;border-radius:50%;border:1px solid #E7E0D2;background:#fff;font-size:24px;color:#0B6E5D;box-shadow:0 4px 14px rgba(0,0,0,.15)}
+body.picking #pickerGpsBtn{display:block}
+#pickerSheet{position:fixed;left:0;right:0;bottom:0;z-index:965;display:none;background:#FFFDF8;
+ border-radius:26px 26px 0 0;padding:10px 18px calc(18px + env(safe-area-inset-bottom));
+ box-shadow:0 -10px 36px rgba(23,58,54,.18);max-height:52vh;overflow-y:auto}
+body.picking #pickerSheet{display:block}
+#pickerSheet .grab{width:46px;height:5px;border-radius:99px;background:#D8E0D9;margin:2px auto 8px}
+#pickerSheet h2{margin:4px 0 6px;font-size:24px}
+#pickerHint{color:#5C7370;font-size:13px;margin-bottom:10px}
+#pickerGpsStatus{display:none;font-size:13.5px;margin-bottom:10px;color:#0B6E5D}
+#pickerGpsStatus.warn{color:#9A6B00}
+.pickeraddr{display:flex;align-items:center;gap:10px;width:100%;background:#F2EFE8;border:1.5px solid #E7E0D2;
+ border-radius:16px;padding:13px 14px;font:inherit;font-size:16px;text-align:right;color:inherit}
+#pickerSearch{display:none;margin-top:10px}
+#pickerSearch input{width:100%;border:1.5px solid #E7E0D2;border-radius:16px;padding:12px 14px;font:inherit;font-size:16px;background:#fff}
+#pickerPlaces{display:flex;gap:8px;overflow-x:auto;padding:10px 2px 2px}
+#pickerConfirm{width:100%;height:64px;border:none;border-radius:999px;background:#111;color:#fff;
+ font:inherit;font-size:18px;font-weight:700;margin-top:14px;cursor:pointer}
 #toast{position:fixed;left:16px;right:16px;bottom:calc(18px + env(safe-area-inset-bottom));background:#173A36;color:#fff;
  border-radius:16px;padding:13px 16px;text-align:center;opacity:0;pointer-events:none;transition:.25s;z-index:50}
 #toast.show{opacity:1}
@@ -105,7 +141,7 @@ h1{margin:0;font-size:28px;letter-spacing:.2px}.tag{color:#5C7370;font-size:14px
   </div>
 </div>
 <div class="loginnote">ورود فقط در صفحه رسمی خود اسنپ و تپسی انجام می‌شود. بعد از ورود برگرد و «وارد شدم» را بزن تا دکمه‌اش برود؛ ارزان‌رو به‌خاطر امنیت مرورگر نمی‌تواند ورودت را خودش بررسی کند.</div>
-<div style="position:relative"><div id="map"></div><button id="gpsBtn" aria-label="موقعیت من">◎</button></div>
+<div id="mapwrap" style="position:relative"><div id="map"></div><button id="gpsBtn" aria-label="موقعیت من">◎</button></div>
 <div class="attrib">© OpenStreetMap · نقشه تپسی</div>
 
 <div class="sheet">
@@ -139,13 +175,27 @@ h1{margin:0;font-size:28px;letter-spacing:.2px}.tag{color:#5C7370;font-size:14px
   <div class="muted">نمونه اولیه شخصی و غیررسمی؛ ارتباطی با اسنپ و تپسی ندارد.</div>
 </div>
 <button id="showSetup" type="button">نمایش راه‌اندازی آیفون</button>
-<div class="credit">نسخه وب ۶ · By : M1FTM</div>
+
+<div id="centerPin" aria-hidden="true"><div class="bubble" id="centerBubble">اینجا هستید</div><div class="stem"></div><div class="dotpin"></div></div>
+<button id="pickerGpsBtn" aria-label="موقعیت من">◎</button>
+<button id="pickerClose" aria-label="بازگشت">→</button>
+<section id="pickerSheet" aria-label="انتخاب مکان روی نقشه">
+  <div class="grab"></div>
+  <h2 id="pickerTitle">کجا هستید؟</h2>
+  <div id="pickerHint">روی نقشه بزن یا پین آبی را بکش تا نقطه دقیق مشخص شود.</div>
+  <div id="pickerGpsStatus" role="status"></div>
+  <button class="pickeraddr" id="pickerAddrBtn" type="button"><span>⌕</span><span id="pickerAddr">در حال جستجو…</span></button>
+  <div id="pickerSearch"><input id="pickerSearchInput" type="search" autocomplete="off" placeholder="آدرس یا اسم مکان را بنویس"><div id="pickerResults"></div></div>
+  <div id="pickerPlaces"></div>
+  <button id="pickerConfirm" type="button">تأیید مبدأ</button>
+</section>
+<div class="credit">نسخه وب ۷ · By : M1FTM</div>
 <div id="toast"></div>
 
 <script src="core.js"></script>
 <script src="tapsi-style.js"></script>
 <script src="maplibre/maplibre-gl.js"></script>
 <script src="glyphs.js"></script>
-<script src="app.js?v=6"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>

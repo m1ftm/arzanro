@@ -64,7 +64,151 @@
   function toast(msg) { var t = $('toast'); t.textContent = msg; t.classList.add('show'); setTimeout(function () { t.classList.remove('show'); }, 3600); }
   function label(which) { return which === 'origin' ? pick.originLabel : pick.destinationLabel; }
   function renderFields() {
-    ['origin', 'destination'].forEach(function (w) {
+  
+  /* ---------- full-screen picker (Android parity) ---------- */
+  var picking = null, candidate = null, candidateLabel = '', pinDragging = false, revTimer = 0;
+  function flyCandidate(pt, label) {
+    candidate = { lat: +pt.lat, lng: +pt.lng };
+    candidateLabel = label || '';
+    $('pickerAddr').textContent = label || 'در حال جستجو…';
+    if (map) map.flyTo({ center: [candidate.lng, candidate.lat], zoom: Math.max(map.getZoom(), 15), duration: 600 });
+    if (!label) scheduleReverse();
+  }
+  function updateCandidateFromCenter() {
+    if (!map) return;
+    var c = map.getCenter();
+    candidate = { lat: c.lat, lng: c.lng };
+    candidateLabel = '';
+    $('pickerAddr').textContent = 'در حال جستجو…';
+  }
+  function scheduleReverse() {
+    clearTimeout(revTimer);
+    revTimer = setTimeout(function () {
+      if (!candidate) return;
+      var pt = candidate;
+      fetch(C.nominatimReverseUrl(pt)).then(function (r) { return r.json(); }).then(function (j) {
+        var name = C.parseNominatimReverse(j);
+        if (name && candidate && C.distanceM(candidate, pt) < 30) {
+          candidateLabel = name;
+          $('pickerAddr').textContent = name;
+        } else if (candidate && C.distanceM(candidate, pt) < 30) {
+          $('pickerAddr').textContent = 'نقطه روی نقشه';
+        }
+      }).catch(function () { $('pickerAddr').textContent = 'نقطه روی نقشه'; });
+    }, 600);
+  }
+  function renderPickerPlaces() {
+    var row = $('pickerPlaces'); row.innerHTML = '';
+    places().forEach(function (p) {
+      var b = document.createElement('button'); b.className = 'chip'; b.type = 'button';
+      b.innerHTML = '<span class="star">★</span> ' + (p.sources || []).map(function (s) {
+        return '<span class="srcdot ' + s + '"></span>';
+      }).join('');
+      b.appendChild(document.createTextNode(p.name));
+      b.onclick = function () { flyCandidate(p, p.name); };
+      row.appendChild(b);
+    });
+  }
+  function openPicker(which) {
+    picking = which; armed = which;
+    document.body.classList.add('picking');
+    $('pickerTitle').textContent = which === 'origin' ? 'کجا هستید؟' : 'مقصد کجاست؟';
+    $('centerBubble').textContent = which === 'origin' ? 'اینجا هستید' : 'مقصد اینجاست';
+    $('pickerConfirm').textContent = which === 'origin' ? 'تأیید مبدأ' : 'تأیید مقصد';
+    $('pickerSearch').style.display = 'none';
+    $('pickerGpsStatus').style.display = 'none';
+    renderPickerPlaces();
+    setTimeout(function () {
+      if (map) map.resize();
+      var existing = pick[which] || pick.origin || pick.destination;
+      if (existing) flyCandidate(existing, label(which) || '');
+      else if (map) { updateCandidateFromCenter(); scheduleReverse(); }
+    }, 60);
+  }
+  function closePicker() {
+    picking = null;
+    document.body.classList.remove('picking');
+    setTimeout(function () { if (map) { map.resize(); syncMarkers(); } }, 60);
+  }
+  function confirmPicker() {
+    if (!picking || !candidate) return;
+    var which = picking;
+    setPoint(which, candidate, candidateLabel || 'نقطه روی نقشه');
+    if (which === 'origin' && !pick.destination) openPicker('destination');
+    else { closePicker(); toast('مبدأ و مقصد آماده‌اند؛ «مقایسه قیمت‌ها» را بزن.'); }
+  }
+  $('pickerConfirm').onclick = confirmPicker;
+  $('pickerClose').onclick = closePicker;
+  $('pickerAddrBtn').onclick = function () {
+    var s = $('pickerSearch');
+    s.style.display = s.style.display === 'block' ? 'none' : 'block';
+    if (s.style.display === 'block') $('pickerSearchInput').focus();
+  };
+  var pickSearchTimer = 0;
+  $('pickerSearchInput').addEventListener('input', function () {
+    clearTimeout(pickSearchTimer);
+    var q = this.value.trim();
+    if (q.length < 2) { $('pickerResults').innerHTML = ''; return; }
+    pickSearchTimer = setTimeout(function () {
+      fetch(C.nominatimSearchUrl(q)).then(function (r) { return r.json(); }).then(function (j) {
+        var box = $('pickerResults'); box.innerHTML = '';
+        C.parseNominatimSearch(j).slice(0, 6).forEach(function (r) {
+          var b = document.createElement('button'); b.className = 'result'; b.type = 'button';
+          b.textContent = r.label;
+          b.onclick = function () { box.innerHTML = ''; $('pickerSearchInput').value = '';
+            $('pickerSearch').style.display = 'none'; flyCandidate(r.point, r.label); };
+          box.appendChild(b);
+        });
+      }).catch(function () {});
+    }, 450);
+  });
+  $('pickerGpsBtn').onclick = function () {
+    var st = $('pickerGpsStatus');
+    st.style.display = 'block'; st.className = ''; st.id = 'pickerGpsStatus';
+    if (!navigator.geolocation) {
+      st.className = 'warn';
+      st.textContent = 'موقعیت‌یاب در دسترس نیست؛ پین را روی نقشه بگذار.';
+      return;
+    }
+    st.textContent = 'در حال پیدا کردن موقعیت…';
+    navigator.geolocation.getCurrentPosition(function (pos) {
+      st.textContent = 'موقعیتت پیدا شد؛ پین روی موقعیت توست.';
+      flyCandidate({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+    }, function (err) {
+      st.className = 'warn';
+      st.textContent = err && err.code === 1
+        ? 'اجازه موقعیت داده نشده؛ در Settings ← Privacy ← Location Services لوکیشن سافاری را روشن کن، یا پین را دستی بگذار.'
+        : 'موقعیت پیدا نشد؛ لوکیشن گوشی روشن است؟ پین را روی نقشه بگذار.';
+    }, { enableHighAccuracy: true, timeout: 15000 });
+  };
+  (function () {
+    var pin = $('centerPin');
+    pin.addEventListener('pointerdown', function (e) {
+      pinDragging = true;
+      try { pin.setPointerCapture(e.pointerId); } catch (err) {}
+      e.preventDefault();
+    });
+    pin.addEventListener('pointermove', function (e) {
+      if (!pinDragging || !map) return;
+      var rect = map.getContainer().getBoundingClientRect();
+      var ll = map.unproject([e.clientX - rect.left, e.clientY - rect.top]);
+      candidate = { lat: ll.lat, lng: ll.lng };
+      candidateLabel = '';
+      $('pickerAddr').textContent = 'در حال جستجو…';
+      pin.style.left = e.clientX + 'px';
+      pin.style.top = e.clientY + 'px';
+    });
+    function endDrag() {
+      if (!pinDragging) return;
+      pinDragging = false;
+      pin.style.left = '50%'; pin.style.top = '42%';
+      if (candidate) flyCandidate(candidate);
+    }
+    pin.addEventListener('pointerup', endDrag);
+    pin.addEventListener('pointercancel', endDrag);
+  })();
+
+  ['origin', 'destination'].forEach(function (w) {
       var el = $(w + 'Field');
       el.querySelector('.val').textContent = pick[w] ? (label(w) || 'نقطه روی نقشه') : (w === 'origin' ? 'مبدأ کجاست؟' : 'مقصد کجاست؟');
       el.classList.toggle('empty', !pick[w]);
@@ -76,14 +220,156 @@
   function markerEl(cls, text) { var d = document.createElement('div'); d.className = 'pin ' + cls; d.innerHTML = '<span>' + text + '</span>'; return d; }
   function syncMarkers() {
     if (!map || typeof maplibregl === 'undefined') return;
-    ['origin', 'destination'].forEach(function (w) {
+  
+  /* ---------- full-screen picker (Android parity) ---------- */
+  var picking = null, candidate = null, candidateLabel = '', pinDragging = false, revTimer = 0;
+  function flyCandidate(pt, label) {
+    candidate = { lat: +pt.lat, lng: +pt.lng };
+    candidateLabel = label || '';
+    $('pickerAddr').textContent = label || 'در حال جستجو…';
+    if (map) map.flyTo({ center: [candidate.lng, candidate.lat], zoom: Math.max(map.getZoom(), 15), duration: 600 });
+    if (!label) scheduleReverse();
+  }
+  function updateCandidateFromCenter() {
+    if (!map) return;
+    var c = map.getCenter();
+    candidate = { lat: c.lat, lng: c.lng };
+    candidateLabel = '';
+    $('pickerAddr').textContent = 'در حال جستجو…';
+  }
+  function scheduleReverse() {
+    clearTimeout(revTimer);
+    revTimer = setTimeout(function () {
+      if (!candidate) return;
+      var pt = candidate;
+      fetch(C.nominatimReverseUrl(pt)).then(function (r) { return r.json(); }).then(function (j) {
+        var name = C.parseNominatimReverse(j);
+        if (name && candidate && C.distanceM(candidate, pt) < 30) {
+          candidateLabel = name;
+          $('pickerAddr').textContent = name;
+        } else if (candidate && C.distanceM(candidate, pt) < 30) {
+          $('pickerAddr').textContent = 'نقطه روی نقشه';
+        }
+      }).catch(function () { $('pickerAddr').textContent = 'نقطه روی نقشه'; });
+    }, 600);
+  }
+  function renderPickerPlaces() {
+    var row = $('pickerPlaces'); row.innerHTML = '';
+    places().forEach(function (p) {
+      var b = document.createElement('button'); b.className = 'chip'; b.type = 'button';
+      b.innerHTML = '<span class="star">★</span> ' + (p.sources || []).map(function (s) {
+        return '<span class="srcdot ' + s + '"></span>';
+      }).join('');
+      b.appendChild(document.createTextNode(p.name));
+      b.onclick = function () { flyCandidate(p, p.name); };
+      row.appendChild(b);
+    });
+  }
+  function openPicker(which) {
+    picking = which; armed = which;
+    document.body.classList.add('picking');
+    $('pickerTitle').textContent = which === 'origin' ? 'کجا هستید؟' : 'مقصد کجاست؟';
+    $('centerBubble').textContent = which === 'origin' ? 'اینجا هستید' : 'مقصد اینجاست';
+    $('pickerConfirm').textContent = which === 'origin' ? 'تأیید مبدأ' : 'تأیید مقصد';
+    $('pickerSearch').style.display = 'none';
+    $('pickerGpsStatus').style.display = 'none';
+    renderPickerPlaces();
+    setTimeout(function () {
+      if (map) map.resize();
+      var existing = pick[which] || pick.origin || pick.destination;
+      if (existing) flyCandidate(existing, label(which) || '');
+      else if (map) { updateCandidateFromCenter(); scheduleReverse(); }
+    }, 60);
+  }
+  function closePicker() {
+    picking = null;
+    document.body.classList.remove('picking');
+    setTimeout(function () { if (map) { map.resize(); syncMarkers(); } }, 60);
+  }
+  function confirmPicker() {
+    if (!picking || !candidate) return;
+    var which = picking;
+    setPoint(which, candidate, candidateLabel || 'نقطه روی نقشه');
+    if (which === 'origin' && !pick.destination) openPicker('destination');
+    else { closePicker(); toast('مبدأ و مقصد آماده‌اند؛ «مقایسه قیمت‌ها» را بزن.'); }
+  }
+  $('pickerConfirm').onclick = confirmPicker;
+  $('pickerClose').onclick = closePicker;
+  $('pickerAddrBtn').onclick = function () {
+    var s = $('pickerSearch');
+    s.style.display = s.style.display === 'block' ? 'none' : 'block';
+    if (s.style.display === 'block') $('pickerSearchInput').focus();
+  };
+  var pickSearchTimer = 0;
+  $('pickerSearchInput').addEventListener('input', function () {
+    clearTimeout(pickSearchTimer);
+    var q = this.value.trim();
+    if (q.length < 2) { $('pickerResults').innerHTML = ''; return; }
+    pickSearchTimer = setTimeout(function () {
+      fetch(C.nominatimSearchUrl(q)).then(function (r) { return r.json(); }).then(function (j) {
+        var box = $('pickerResults'); box.innerHTML = '';
+        C.parseNominatimSearch(j).slice(0, 6).forEach(function (r) {
+          var b = document.createElement('button'); b.className = 'result'; b.type = 'button';
+          b.textContent = r.label;
+          b.onclick = function () { box.innerHTML = ''; $('pickerSearchInput').value = '';
+            $('pickerSearch').style.display = 'none'; flyCandidate(r.point, r.label); };
+          box.appendChild(b);
+        });
+      }).catch(function () {});
+    }, 450);
+  });
+  $('pickerGpsBtn').onclick = function () {
+    var st = $('pickerGpsStatus');
+    st.style.display = 'block'; st.className = ''; st.id = 'pickerGpsStatus';
+    if (!navigator.geolocation) {
+      st.className = 'warn';
+      st.textContent = 'موقعیت‌یاب در دسترس نیست؛ پین را روی نقشه بگذار.';
+      return;
+    }
+    st.textContent = 'در حال پیدا کردن موقعیت…';
+    navigator.geolocation.getCurrentPosition(function (pos) {
+      st.textContent = 'موقعیتت پیدا شد؛ پین روی موقعیت توست.';
+      flyCandidate({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+    }, function (err) {
+      st.className = 'warn';
+      st.textContent = err && err.code === 1
+        ? 'اجازه موقعیت داده نشده؛ در Settings ← Privacy ← Location Services لوکیشن سافاری را روشن کن، یا پین را دستی بگذار.'
+        : 'موقعیت پیدا نشد؛ لوکیشن گوشی روشن است؟ پین را روی نقشه بگذار.';
+    }, { enableHighAccuracy: true, timeout: 15000 });
+  };
+  (function () {
+    var pin = $('centerPin');
+    pin.addEventListener('pointerdown', function (e) {
+      pinDragging = true;
+      try { pin.setPointerCapture(e.pointerId); } catch (err) {}
+      e.preventDefault();
+    });
+    pin.addEventListener('pointermove', function (e) {
+      if (!pinDragging || !map) return;
+      var rect = map.getContainer().getBoundingClientRect();
+      var ll = map.unproject([e.clientX - rect.left, e.clientY - rect.top]);
+      candidate = { lat: ll.lat, lng: ll.lng };
+      candidateLabel = '';
+      $('pickerAddr').textContent = 'در حال جستجو…';
+      pin.style.left = e.clientX + 'px';
+      pin.style.top = e.clientY + 'px';
+    });
+    function endDrag() {
+      if (!pinDragging) return;
+      pinDragging = false;
+      pin.style.left = '50%'; pin.style.top = '42%';
+      if (candidate) flyCandidate(candidate);
+    }
+    pin.addEventListener('pointerup', endDrag);
+    pin.addEventListener('pointercancel', endDrag);
+  })();
+
+  ['origin', 'destination'].forEach(function (w) {
       if (markers[w]) { markers[w].remove(); markers[w] = null; }
       if (pick[w]) markers[w] = new maplibregl.Marker({ element: markerEl(w, w === 'origin' ? 'مبدأ' : 'مقصد'), anchor: 'bottom' })
         .setLngLat([pick[w].lng, pick[w].lat]).addTo(map);
     });
-    var src = map.getSource && map.getSource('route');
-    if (src) src.setData({ type: 'Feature', geometry: { type: 'LineString',
-      coordinates: (pick.origin && pick.destination) ? [[pick.origin.lng, pick.origin.lat], [pick.destination.lng, pick.destination.lat]] : [] }, properties: {} });
+    drawRoute();
     if (pick.origin && pick.destination) {
       var b = new maplibregl.LngLatBounds([pick.origin.lng, pick.origin.lat], [pick.origin.lng, pick.origin.lat]);
       b.extend([pick.destination.lng, pick.destination.lat]);
@@ -106,6 +392,41 @@
     armed = which === 'origin' && !pick.destination ? 'destination' : which;
     renderFields(); syncMarkers(); renderPlaces();
   }
+  var routeTimer = 0, routeKey = '', durMarker = null;
+  function drawRoute() {
+    if (!map || !map.getSource || !map.getSource('route')) return;
+    var src = map.getSource('route');
+    if (!(pick.origin && pick.destination)) {
+      src.setData({ type: 'Feature', geometry: { type: 'LineString', coordinates: [] }, properties: {} });
+      if (durMarker) { durMarker.remove(); durMarker = null; }
+      return;
+    }
+    var straight = [[pick.origin.lng, pick.origin.lat], [pick.destination.lng, pick.destination.lat]];
+    src.setData({ type: 'Feature', geometry: { type: 'LineString', coordinates: straight }, properties: {} });
+    var key = straight.flat().map(function (n) { return n.toFixed(5); }).join(',');
+    if (key === routeKey) return;
+    routeKey = key;
+    clearTimeout(routeTimer);
+    routeTimer = setTimeout(function () {
+      var url = 'https://router.project-osrm.org/route/v1/driving/' +
+        pick.origin.lng + ',' + pick.origin.lat + ';' + pick.destination.lng + ',' + pick.destination.lat +
+        '?overview=full&geometries=geojson';
+      fetch(url).then(function (r) { return r.json(); }).then(function (j) {
+        var route = j && j.routes && j.routes[0];
+        if (!route || !route.geometry || key !== routeKey) return;
+        src.setData({ type: 'Feature', geometry: route.geometry, properties: {} });
+        try { map.setPaintProperty('route', 'line-dasharray', null); } catch (e) {}
+        if (route.duration > 0) {
+          var coords = route.geometry.coordinates, mid = coords[Math.floor(coords.length / 2)];
+          if (durMarker) durMarker.remove();
+          var el = document.createElement('div');
+          el.style.cssText = 'background:#2F6BFF;color:#fff;border-radius:999px;padding:3px 12px;font-weight:700;font-size:13px;box-shadow:0 3px 10px rgba(0,0,0,.25)';
+          el.textContent = faNum(Math.round(route.duration / 60)) + ' دقیقه';
+          durMarker = new maplibregl.Marker({ element: el }).setLngLat(mid).addTo(map);
+        }
+      }).catch(function () { /* dotted straight fallback stays */ });
+    }, 500);
+  }
   function initMap() {
     if (typeof maplibregl === 'undefined' || !window.ArzanTapsiStyle) { $('map').innerHTML = '<div class="mapfail">نقشه لود نشد؛ اینترنت را بررسی کن.</div>'; return; }
     var style = JSON.parse(JSON.stringify(window.ArzanTapsiStyle.style));
@@ -122,7 +443,9 @@
     map = new maplibregl.Map({ container: 'map', style: style, center: [51.389, 35.6892], zoom: 11.5,
       minZoom: 5, maxZoom: 18, attributionControl: false, dragRotate: false, pitchWithRotate: false });
     map.touchZoomRotate.disableRotation();
-    map.on('click', function (e) { setPoint(armed, { lat: e.lngLat.lat, lng: e.lngLat.lng }); });
+    map.on('click', function (e) { if (picking) flyCandidate({ lat: e.lngLat.lat, lng: e.lngLat.lng }); else setPoint(armed, { lat: e.lngLat.lat, lng: e.lngLat.lng }); });
+    map.on('move', function () { if (picking && !pinDragging) updateCandidateFromCenter(); });
+    map.on('moveend', function () { if (picking) scheduleReverse(); });
     map.on('load', function () {
       map.addSource('route', { type: 'geojson', data: { type: 'Feature', geometry: { type: 'LineString', coordinates: [] }, properties: {} } });
       map.addLayer({ id: 'route', type: 'line', source: 'route',
@@ -191,8 +514,152 @@
     toast('«' + name.trim() + '» ذخیره شد؛ از فهرست ستاره‌ها انتخابش کن.');
   };
 
+
+  /* ---------- full-screen picker (Android parity) ---------- */
+  var picking = null, candidate = null, candidateLabel = '', pinDragging = false, revTimer = 0;
+  function flyCandidate(pt, label) {
+    candidate = { lat: +pt.lat, lng: +pt.lng };
+    candidateLabel = label || '';
+    $('pickerAddr').textContent = label || 'در حال جستجو…';
+    if (map) map.flyTo({ center: [candidate.lng, candidate.lat], zoom: Math.max(map.getZoom(), 15), duration: 600 });
+    if (!label) scheduleReverse();
+  }
+  function updateCandidateFromCenter() {
+    if (!map) return;
+    var c = map.getCenter();
+    candidate = { lat: c.lat, lng: c.lng };
+    candidateLabel = '';
+    $('pickerAddr').textContent = 'در حال جستجو…';
+  }
+  function scheduleReverse() {
+    clearTimeout(revTimer);
+    revTimer = setTimeout(function () {
+      if (!candidate) return;
+      var pt = candidate;
+      fetch(C.nominatimReverseUrl(pt)).then(function (r) { return r.json(); }).then(function (j) {
+        var name = C.parseNominatimReverse(j);
+        if (name && candidate && C.distanceM(candidate, pt) < 30) {
+          candidateLabel = name;
+          $('pickerAddr').textContent = name;
+        } else if (candidate && C.distanceM(candidate, pt) < 30) {
+          $('pickerAddr').textContent = 'نقطه روی نقشه';
+        }
+      }).catch(function () { $('pickerAddr').textContent = 'نقطه روی نقشه'; });
+    }, 600);
+  }
+  function renderPickerPlaces() {
+    var row = $('pickerPlaces'); row.innerHTML = '';
+    places().forEach(function (p) {
+      var b = document.createElement('button'); b.className = 'chip'; b.type = 'button';
+      b.innerHTML = '<span class="star">★</span> ' + (p.sources || []).map(function (s) {
+        return '<span class="srcdot ' + s + '"></span>';
+      }).join('');
+      b.appendChild(document.createTextNode(p.name));
+      b.onclick = function () { flyCandidate(p, p.name); };
+      row.appendChild(b);
+    });
+  }
+  function openPicker(which) {
+    picking = which; armed = which;
+    document.body.classList.add('picking');
+    $('pickerTitle').textContent = which === 'origin' ? 'کجا هستید؟' : 'مقصد کجاست؟';
+    $('centerBubble').textContent = which === 'origin' ? 'اینجا هستید' : 'مقصد اینجاست';
+    $('pickerConfirm').textContent = which === 'origin' ? 'تأیید مبدأ' : 'تأیید مقصد';
+    $('pickerSearch').style.display = 'none';
+    $('pickerGpsStatus').style.display = 'none';
+    renderPickerPlaces();
+    setTimeout(function () {
+      if (map) map.resize();
+      var existing = pick[which] || pick.origin || pick.destination;
+      if (existing) flyCandidate(existing, label(which) || '');
+      else if (map) { updateCandidateFromCenter(); scheduleReverse(); }
+    }, 60);
+  }
+  function closePicker() {
+    picking = null;
+    document.body.classList.remove('picking');
+    setTimeout(function () { if (map) { map.resize(); syncMarkers(); } }, 60);
+  }
+  function confirmPicker() {
+    if (!picking || !candidate) return;
+    var which = picking;
+    setPoint(which, candidate, candidateLabel || 'نقطه روی نقشه');
+    if (which === 'origin' && !pick.destination) openPicker('destination');
+    else { closePicker(); toast('مبدأ و مقصد آماده‌اند؛ «مقایسه قیمت‌ها» را بزن.'); }
+  }
+  $('pickerConfirm').onclick = confirmPicker;
+  $('pickerClose').onclick = closePicker;
+  $('pickerAddrBtn').onclick = function () {
+    var s = $('pickerSearch');
+    s.style.display = s.style.display === 'block' ? 'none' : 'block';
+    if (s.style.display === 'block') $('pickerSearchInput').focus();
+  };
+  var pickSearchTimer = 0;
+  $('pickerSearchInput').addEventListener('input', function () {
+    clearTimeout(pickSearchTimer);
+    var q = this.value.trim();
+    if (q.length < 2) { $('pickerResults').innerHTML = ''; return; }
+    pickSearchTimer = setTimeout(function () {
+      fetch(C.nominatimSearchUrl(q)).then(function (r) { return r.json(); }).then(function (j) {
+        var box = $('pickerResults'); box.innerHTML = '';
+        C.parseNominatimSearch(j).slice(0, 6).forEach(function (r) {
+          var b = document.createElement('button'); b.className = 'result'; b.type = 'button';
+          b.textContent = r.label;
+          b.onclick = function () { box.innerHTML = ''; $('pickerSearchInput').value = '';
+            $('pickerSearch').style.display = 'none'; flyCandidate(r.point, r.label); };
+          box.appendChild(b);
+        });
+      }).catch(function () {});
+    }, 450);
+  });
+  $('pickerGpsBtn').onclick = function () {
+    var st = $('pickerGpsStatus');
+    st.style.display = 'block'; st.className = ''; st.id = 'pickerGpsStatus';
+    if (!navigator.geolocation) {
+      st.className = 'warn';
+      st.textContent = 'موقعیت‌یاب در دسترس نیست؛ پین را روی نقشه بگذار.';
+      return;
+    }
+    st.textContent = 'در حال پیدا کردن موقعیت…';
+    navigator.geolocation.getCurrentPosition(function (pos) {
+      st.textContent = 'موقعیتت پیدا شد؛ پین روی موقعیت توست.';
+      flyCandidate({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+    }, function (err) {
+      st.className = 'warn';
+      st.textContent = err && err.code === 1
+        ? 'اجازه موقعیت داده نشده؛ در Settings ← Privacy ← Location Services لوکیشن سافاری را روشن کن، یا پین را دستی بگذار.'
+        : 'موقعیت پیدا نشد؛ لوکیشن گوشی روشن است؟ پین را روی نقشه بگذار.';
+    }, { enableHighAccuracy: true, timeout: 15000 });
+  };
+  (function () {
+    var pin = $('centerPin');
+    pin.addEventListener('pointerdown', function (e) {
+      pinDragging = true;
+      try { pin.setPointerCapture(e.pointerId); } catch (err) {}
+      e.preventDefault();
+    });
+    pin.addEventListener('pointermove', function (e) {
+      if (!pinDragging || !map) return;
+      var rect = map.getContainer().getBoundingClientRect();
+      var ll = map.unproject([e.clientX - rect.left, e.clientY - rect.top]);
+      candidate = { lat: ll.lat, lng: ll.lng };
+      candidateLabel = '';
+      $('pickerAddr').textContent = 'در حال جستجو…';
+      pin.style.left = e.clientX + 'px';
+      pin.style.top = e.clientY + 'px';
+    });
+    function endDrag() {
+      if (!pinDragging) return;
+      pinDragging = false;
+      pin.style.left = '50%'; pin.style.top = '42%';
+      if (candidate) flyCandidate(candidate);
+    }
+    pin.addEventListener('pointerup', endDrag);
+    pin.addEventListener('pointercancel', endDrag);
+  })();
+
   ['origin', 'destination'].forEach(function (w) {
-    $(w + 'Field').onclick = function () { armed = w; renderFields(); toast(w === 'origin' ? 'روی نقشه مبدأ را بزن.' : 'روی نقشه مقصد را بزن.'); };
+    $(w + 'Field').onclick = function () { openPicker(w); };
   });
   $('swapBtn').onclick = function () {
     var o = pick.origin, d = pick.destination, ol = pick.originLabel, dl = pick.destinationLabel;
@@ -413,12 +880,12 @@
     navigator.serviceWorker.addEventListener('controllerchange', function () {
       if (!hadController) return;
       try {
-        if (sessionStorage.getItem('arzanro:swReloaded') === '6') return;
-        sessionStorage.setItem('arzanro:swReloaded', '6');
+        if (sessionStorage.getItem('arzanro:swReloaded') === '7') return;
+        sessionStorage.setItem('arzanro:swReloaded', '7');
       } catch (e) {}
       location.reload();
     });
-    navigator.serviceWorker.register('sw.js?v=6', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('sw.js?v=7', { updateViaCache: 'none' })
       .then(function (reg) { return reg.update(); })
       .catch(function () {});
   }
