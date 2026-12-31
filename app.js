@@ -216,6 +216,7 @@
   }
   function setPoint(which, pt, name) {
     pick[which] = { lat: +pt.lat, lng: +pt.lng };
+    store('arzanro:lastPicked', JSON.stringify({ lat: pick[which].lat, lng: pick[which].lng, at: Date.now() }));
     if (which === 'origin') pick.originLabel = name || ''; else pick.destinationLabel = name || '';
     if (!name) reverse(pt, which);
     armed = which === 'origin' && !pick.destination ? 'destination' : which;
@@ -235,8 +236,46 @@
   /* ---------- full-screen picker (Android parity) ---------- */
   /* Picker/search/GPS/stars NEVER require login */
   var picking = null, candidate = null, candidateLabel = '', pinDragging = false, revTimer = 0, revPending = false;
-  function setConfirmEnabled() { var b=$('pickerConfirm'); if(b){ b.disabled = revPending; b.textContent = revPending ? 'در حال پیدا کردن آدرس…' : (picking==='origin'?'تأیید مبدأ':'تأیید مقصد'); } }
+  var pickerNeedsPoint = false, pickerTouched = false, pickerSeq = 0, suppressMove = false;
+  function validPt(pt) { return pt && isFinite(+pt.lat) && isFinite(+pt.lng) &&
+    +pt.lat >= 24 && +pt.lat <= 40.5 && +pt.lng >= 44 && +pt.lng <= 63.5; }
+  function lastKnownPos() {
+    var keys = ['arzanro:lastPos', 'arzanro:lastPicked'];
+    for (var i = 0; i < keys.length; i++) {
+      try { var pt = JSON.parse(store(keys[i]) || 'null');
+        if (validPt(pt)) return { lat: +pt.lat, lng: +pt.lng }; } catch (e) {}
+    }
+    return null;
+  }
+  function rememberPos(pt) {
+    if (validPt(pt)) store('arzanro:lastPos', JSON.stringify({ lat: +pt.lat, lng: +pt.lng, at: Date.now() }));
+  }
+  function pickerStatus(msg, warn) {
+    var el = $('pickerGpsStatus'); if (!el) return;
+    el.style.display = 'block'; el.className = 'on' + (warn ? ' warn' : ''); el.textContent = msg;
+    setTimeout(function () { resizePickerMap(false); }, 30);
+  }
+  function setConfirmEnabled() { var b=$('pickerConfirm'); if(b){
+    b.disabled = revPending || pickerNeedsPoint || !candidate;
+    b.textContent = pickerNeedsPoint ? 'موقعیتت را پیدا کن یا روی نقشه بزن'
+      : revPending ? 'در حال پیدا کردن آدرس…' : (picking==='origin'?'تأیید مبدأ':'تأیید مقصد'); } }
+  /* Canvas must match the fullscreen container or tiles/labels render
+   * at the home-map size and the visible city is wrong/blank. */
+  function resizePickerMap(recenter) {
+    if (!map || !picking) return;
+    var sh = $('pickerSheet');
+    if (sh) document.documentElement.style.setProperty('--picker-sheet-h', sh.offsetHeight + 'px');
+    map.resize();
+    if (sh) map.setPadding({ top: 0, bottom: sh.offsetHeight, left: 0, right: 0 });
+    if (recenter !== false && candidate && !pinDragging && !(map.isMoving && map.isMoving())) {
+      suppressMove = true;
+      map.jumpTo({ center: [candidate.lng, candidate.lat], zoom: Math.max(map.getZoom(), 14) });
+      setTimeout(function () { suppressMove = false; }, 80);
+    }
+    if (map.triggerRepaint) map.triggerRepaint();
+  }
   function flyCandidate(pt, name) {
+    pickerNeedsPoint = false;
     candidate = { lat: +pt.lat, lng: +pt.lng }; candidateLabel = name || '';
     revPending = !name; setConfirmEnabled();
     $('pickerAddr').textContent = name || 'در حال جستجو…';
@@ -264,7 +303,7 @@
     var list = places(), row = $('pickerPlaces');
     row.innerHTML = list.length ? chipsHtml(list, 'picker-place') : '';
     row.querySelectorAll('[data-picker-place]').forEach(function (b) {
-      b.onclick = function () { var p = list[+b.getAttribute('data-picker-place')]; flyCandidate(p, p.name); };
+      b.onclick = function () { var p = list[+b.getAttribute('data-picker-place')]; pickerTouched = true; flyCandidate(p, p.name); };
     });
   }
   function setHomeHidden(hidden) {
@@ -273,9 +312,31 @@
     });
     if (!hidden) applySetup();
   }
+  function autoLocatePicker(seq) {
+    function go() {
+      locate(function (pt) {
+        rememberPos(pt);
+        if (!picking || seq !== pickerSeq) return;
+        if (pickerTouched) { pickerStatus('موقعیتت پیدا شد؛ هر وقت خواستی دکمه‌ی «موقعیت من» را بزن.'); return; }
+        pickerStatus('موقعیتت پیدا شد؛ پین روی موقعیت توست.');
+        flyCandidate(pt);
+      }, $('pickerGpsStatus'), { auto: true, seq: seq });
+    }
+    if (navigator.permissions && navigator.permissions.query) {
+      navigator.permissions.query({ name: 'geolocation' }).then(function (st) {
+        if (!picking || seq !== pickerSeq) return;
+        if (st.state === 'denied') {
+          pickerStatus('اجازه‌ی موقعیت داده نشده؛ دکمه‌ی «موقعیت من» را بزن و اجازه بده، یا روی نقشه انتخاب کن.', true);
+          return;
+        }
+        go();
+      }).catch(go);
+    } else go();
+  }
   function openPicker(which, search) {
     $('toast').classList.remove('show');
-    picking = which; armed = which;
+    picking = which; armed = which; pickerTouched = false; candidate = null; pickerNeedsPoint = false;
+    var seq = ++pickerSeq;
     document.body.classList.add('picking'); setHomeHidden(true);
     $('pickerTitle').textContent = which === 'origin' ? 'کجا هستید؟' : 'مقصد کجاست؟';
     $('centerBubble').textContent = which === 'origin' ? 'اینجا هستید' : 'مقصد اینجاست';
@@ -283,18 +344,45 @@
     $('pickerSearch').style.display = search ? 'block' : 'none';
     $('pickerGpsStatus').className = ''; $('pickerGpsStatus').style.display = 'none';
     renderPickerPlaces();
+    /* Resize/repaint repeatedly: iOS Safari settles dvh + sheet height
+     * after fullscreen, and a stale canvas hides the user's city. */
+    [0, 60, 250, 600].forEach(function (ms) {
+      setTimeout(function () { if (picking && seq === pickerSeq) resizePickerMap(true); }, ms);
+    });
+    requestAnimationFrame(function () { resizePickerMap(true); });
     setTimeout(function () {
-      if (map) map.resize();
-      var sh = $('pickerSheet'); document.documentElement.style.setProperty('--picker-sheet-h', sh.offsetHeight + 'px');
-      if (map) map.setPadding({ top: 0, bottom: sh.offsetHeight, left: 0, right: 0 });
+      if (!picking || seq !== pickerSeq) return;
+      resizePickerMap(false);
       var existing = pick[which] || pick.origin || pick.destination;
-      if (existing) flyCandidate(existing, label(which) || '');
-      else if (map) { updateCandidateFromCenter(); scheduleReverse(); }
+      if (existing) { flyCandidate(existing, label(which) || ''); }
+      else {
+        /* Open on the user's city: GPS first, last known/starred while
+         * it resolves, Iran overview only if nothing is known. */
+        var last = lastKnownPos(), starred = places()[0];
+        if (last) {
+          flyCandidate(last);
+          pickerStatus('موقعیت قبلی‌ات آمد؛ در حال پیدا کردن موقعیت تازه…');
+        } else if (starred) {
+          flyCandidate(starred, starred.name);
+          pickerStatus('از مکان منتخبت شروع کردیم؛ در حال پیدا کردن موقعیتت…');
+        } else {
+          pickerNeedsPoint = true; candidate = null; candidateLabel = ''; revPending = false;
+          setConfirmEnabled();
+          $('pickerAddr').textContent = 'موقعیتت هنوز معلوم نیست؛ اجازه‌ی لوکیشن را بده یا روی نقشه بزن';
+          $('pickerAddr').classList.add('wait');
+          if (map) { suppressMove = true;
+            map.jumpTo({ center: [53.7, 32.4], zoom: 5.5 });
+            setTimeout(function () { suppressMove = false; }, 80); }
+          pickerStatus('در حال پیدا کردن موقعیتت… اجازه‌ی لوکیشن را بده.');
+        }
+        autoLocatePicker(seq);
+      }
+      resizePickerMap(true);
       if (search) $('pickerSearchInput').focus();
     }, 60);
   }
   function closePicker() {
-    picking = null; document.body.classList.remove('picking'); setHomeHidden(false);
+    pickerSeq++; picking = null; pickerNeedsPoint = false; document.body.classList.remove('picking'); setHomeHidden(false);
     if (map) map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
     setTimeout(function () { if (map) { map.resize(); syncMarkers(); } }, 60);
   }
@@ -312,6 +400,7 @@
     var s = $('pickerSearch');
     s.style.display = s.style.display === 'block' ? 'none' : 'block';
     if (s.style.display === 'block') $('pickerSearchInput').focus();
+    setTimeout(function () { resizePickerMap(true); }, 30);
   };
   var pickSearchTimer = 0;
   $('pickerSearchInput').addEventListener('input', function () {
@@ -328,7 +417,7 @@
         $('pickerResults').querySelectorAll('[data-result]').forEach(function (b) {
           b.onclick = function () { var r = res[+b.getAttribute('data-result')];
             $('pickerResults').innerHTML = ''; $('pickerSearchInput').value = ''; $('pickerSearch').style.display = 'none';
-            flyCandidate(r.point, r.label); };
+            pickerTouched = true; flyCandidate(r.point, r.label); };
         });
       }).catch(function () { $('pickerResults').innerHTML = '<div class="searchnote">جستجو نشد؛ نقشه را حرکت بده و نقطه را انتخاب کن.</div>'; });
     }, 450);
@@ -343,18 +432,29 @@
   }
   $('gpsDialogPrimary').onclick = function () { $('gpsDialog').classList.remove('on'); };
   $('gpsDialogLater').onclick = function () { $('gpsDialog').classList.remove('on'); };
-  function locate(onOk, statusEl) {
-    if (!navigator.geolocation) { gpsError(null); return; }
+  function locate(onOk, statusEl, opts) {
+    opts = opts || {};
+    if (!navigator.geolocation) {
+      if (statusEl) { statusEl.style.display = 'block'; statusEl.className = 'on warn';
+        statusEl.textContent = 'این مرورگر موقعیت نمی‌دهد؛ پین را دستی روی نقشه بگذار.'; }
+      if (!opts.auto) gpsError(null);
+      return;
+    }
     if (statusEl) { statusEl.style.display = 'block'; statusEl.className = 'on'; statusEl.textContent = 'در حال پیدا کردن موقعیت…'; }
     navigator.geolocation.getCurrentPosition(function (pos) {
-      if (statusEl) statusEl.textContent = 'موقعیتت پیدا شد؛ پین روی موقعیت توست.';
-      onOk({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+      var pt = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+      rememberPos(pt);
+      if (statusEl && !opts.auto) statusEl.textContent = 'موقعیتت پیدا شد؛ پین روی موقعیت توست.';
+      onOk(pt);
     }, function (err) {
-      if (statusEl) { statusEl.className = 'on warn'; statusEl.textContent = 'موقعیت پیدا نشد.'; }
-      gpsError(err);
-    }, { enableHighAccuracy: true, timeout: 15000 });
+      if (statusEl) { statusEl.style.display = 'block'; statusEl.className = 'on warn';
+        statusEl.textContent = err && err.code === 1
+          ? 'اجازه‌ی موقعیت داده نشده؛ دکمه‌ی «موقعیت من» را بزن و اجازه بده، یا روی نقشه انتخاب کن.'
+          : 'موقعیت پیدا نشد؛ دکمه‌ی «موقعیت من» را دوباره بزن یا روی نقشه انتخاب کن.'; }
+      if (!opts.auto) gpsError(err);
+    }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
   }
-  $('pickerGpsBtn').onclick = function () { locate(function (pt) { flyCandidate(pt); }, $('pickerGpsStatus')); };
+  $('pickerGpsBtn').onclick = function () { pickerTouched = true; locate(function (pt) { flyCandidate(pt); }, $('pickerGpsStatus')); };
   $('gpsBtn').onclick = function () {
     $('gpsBtn').classList.add('busy');
     locate(function (pt) { $('gpsBtn').classList.remove('busy'); setPoint('origin', pt);
@@ -363,7 +463,7 @@
   };
   (function () {
     var pin = $('centerPin');
-    pin.addEventListener('pointerdown', function (e) { pinDragging = true; pin.classList.add('dragging', 'lifted');
+    pin.addEventListener('pointerdown', function (e) { pickerTouched = true; pinDragging = true; pin.classList.add('dragging', 'lifted');
       try { pin.setPointerCapture(e.pointerId); } catch (err) {} e.preventDefault(); });
     pin.addEventListener('pointermove', function (e) {
       if (!pinDragging || !map) return;
@@ -394,22 +494,38 @@
       return Promise.resolve({ data: buf.buffer });
     }); } catch (e) {}
     try { maplibregl.setRTLTextPlugin(new URL('maplibre/mapbox-gl-rtl-text.js', location.href).href, null, true); } catch (e) {}
-    map = new maplibregl.Map({ container: 'map', style: style, center: [51.389, 35.6892], zoom: 11.5,
+    var startPos = lastKnownPos();
+    map = new maplibregl.Map({ container: 'map', style: style,
+      center: startPos ? [startPos.lng, startPos.lat] : [53.7, 32.4],
+      zoom: startPos ? 13 : 5.5,
       minZoom: 5, maxZoom: 18, attributionControl: false, dragRotate: false, pitchWithRotate: false });
     map.touchZoomRotate.disableRotation();
     map.on('click', function (e) {
-      if (picking) flyCandidate({ lat: e.lngLat.lat, lng: e.lngLat.lng });
+      if (picking) { pickerTouched = true; flyCandidate({ lat: e.lngLat.lat, lng: e.lngLat.lng }); }
       else setPoint(armed, { lat: e.lngLat.lat, lng: e.lngLat.lng });
     });
-    map.on('move', function () { if (picking && !pinDragging) updateCandidateFromCenter(); });
-    map.on('moveend', function () { if (picking) scheduleReverse(); });
+    map.on('move', function (e) {
+      if (!picking || pinDragging || suppressMove) return;
+      if (pickerNeedsPoint && !(e && e.originalEvent)) return;
+      if (e && e.originalEvent) { pickerTouched = true; pickerNeedsPoint = false; }
+      updateCandidateFromCenter();
+    });
+    map.on('moveend', function () { if (picking && candidate && !pickerNeedsPoint) scheduleReverse(); });
+    window.addEventListener('resize', function () { if (picking) resizePickerMap(true); });
+    window.addEventListener('orientationchange', function () {
+      setTimeout(function () { if (picking) resizePickerMap(true); }, 250); });
     map.on('load', function () {
       map.addSource('route', { type: 'geojson', data: { type: 'Feature', geometry: { type: 'LineString', coordinates: [] }, properties: {} } });
       map.addLayer({ id: 'route', type: 'line', source: 'route', layout: { 'line-cap': 'round' },
         paint: { 'line-color': '#2E5BFF', 'line-width': 4, 'line-dasharray': [0.1, 2] } });
       syncMarkers();
+      map.resize(); if (map.triggerRepaint) map.triggerRepaint();
+      if (picking) resizePickerMap(true);
     });
-    map.on('error', function () {});
+    map.on('error', function (e) {
+      var msg = e && e.error && e.error.message || '';
+      if (/tile|source|style|glyph|sprite/i.test(msg)) $('mapBanner').style.display = 'flex';
+    });
   }
   $('mapRetry').onclick = function () { location.reload(); };
 
@@ -590,7 +706,7 @@
   /* ---------- settings / diagnostics / setup ---------- */
   function diagText() {
     var imp = null; try { imp = JSON.parse(store('arzanro:lastImportResult') || 'null'); } catch (e) {}
-    return ['ArzānRo نسخه وب ۹ (مثل اندروید ۰.۸.۱)',
+    return ['ArzānRo نسخه وب ۱۱ (مثل اندروید ۰.۸.۱)',
       'اسنپ: ' + (isIn('snapp') ? 'وارد شده‌ای (نشانه محلی)' : 'وارد نشده‌ای') +
       ' | تپسی: ' + (isIn('tapsi') ? 'وارد شده‌ای (نشانه محلی)' : 'وارد نشده‌ای'),
       'مکان‌های ذخیره‌شده: ' + C.faDigits(places().length),
@@ -646,11 +762,11 @@
     var hadController = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.addEventListener('controllerchange', function () {
       if (!hadController) return;
-      try { if (sessionStorage.getItem('arzanro:swReloaded') === '10') return;
-        sessionStorage.setItem('arzanro:swReloaded', '10'); } catch (e) {}
+      try { if (sessionStorage.getItem('arzanro:swReloaded') === '11') return;
+        sessionStorage.setItem('arzanro:swReloaded', '11'); } catch (e) {}
       location.reload();
     });
-    navigator.serviceWorker.register('sw.js?v=10', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('sw.js?v=11', { updateViaCache: 'none' })
       .then(function (reg) { return reg.update(); }).catch(function () {});
   }
 })();
