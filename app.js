@@ -110,6 +110,8 @@
     });
   }
   function openPicker(which) {
+    /* Picker/search/GPS/stars NEVER require login. */
+    var t = $('toast'); if (t) t.classList.remove('show');
     picking = which; armed = which;
     document.body.classList.add('picking');
     $('pickerTitle').textContent = which === 'origin' ? 'کجا هستید؟' : 'مقصد کجاست؟';
@@ -266,6 +268,8 @@
     });
   }
   function openPicker(which) {
+    /* Picker/search/GPS/stars NEVER require login. */
+    var t = $('toast'); if (t) t.classList.remove('show');
     picking = which; armed = which;
     document.body.classList.add('picking');
     $('pickerTitle').textContent = which === 'origin' ? 'کجا هستید؟' : 'مقصد کجاست؟';
@@ -560,6 +564,8 @@
     });
   }
   function openPicker(which) {
+    /* Picker/search/GPS/stars NEVER require login. */
+    var t = $('toast'); if (t) t.classList.remove('show');
     picking = which; armed = which;
     document.body.classList.add('picking');
     $('pickerTitle').textContent = which === 'origin' ? 'کجا هستید؟' : 'مقصد کجاست؟';
@@ -847,7 +853,7 @@
       try { id = sessionStorage.getItem('arzanro:loginPending'); } catch (e) {}
       if (!id || isIn(id)) return;
       var b = document.querySelector('[data-done="' + id + '"]');
-      if (b) { b.classList.add('hot'); toast('اگر در ' + services[id][0] + ' وارد شدی، «وارد شدم» را بزن.'); }
+      if (b) b.classList.add('hot'); /* no toast: picker must never look login-gated */
     }
     window.addEventListener('pageshow', checkPending);
     document.addEventListener('visibilitychange', function () { if (!document.hidden) checkPending(); });
@@ -880,12 +886,12 @@
     navigator.serviceWorker.addEventListener('controllerchange', function () {
       if (!hadController) return;
       try {
-        if (sessionStorage.getItem('arzanro:swReloaded') === '7') return;
-        sessionStorage.setItem('arzanro:swReloaded', '7');
+        if (sessionStorage.getItem('arzanro:swReloaded') === '8') return;
+        sessionStorage.setItem('arzanro:swReloaded', '8');
       } catch (e) {}
       location.reload();
     });
-    navigator.serviceWorker.register('sw.js?v=7', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('sw.js?v=8', { updateViaCache: 'none' })
       .then(function (reg) { return reg.update(); })
       .catch(function () {});
   }
