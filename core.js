@@ -661,6 +661,43 @@
     if (/(mbtiles|tileset|house_numbers|glyphs|sprite)/i.test(s)) return true;
     return GENERIC_PLACE_NAMES.indexOf(canonicalPlaceName(s)) >= 0;
   }
+  /* Generic city/province entries (شهر تهران، کرج، استان البرز…) are
+   * service-area options, not the user's saved places. They slipped in
+   * when address shapes widened. A bare city name is generic only when
+   * its address adds nothing beyond city/province/country; a real
+   * favorite named after a city with a detailed address survives, and
+   * manual stars are never filtered. */
+  var GENERIC_CITY_NAMES = ['تهران','کرج','مشهد','اصفهان','شیراز','تبریز','قم',
+    'اهواز','کرمانشاه','ارومیه','رشت','زاهدان','همدان','کرمان','یزد','اردبیل',
+    'بندرعباس','اراک','زنجان','سنندج','قزوین','خرمآباد','گرگان','ساری','بابل',
+    'بابلسر','آمل','قائمشهر','اسلامشهر','شهریار','قدس','ملارد','ورامین','پیشوا',
+    'دماوند','پردیس','بومهن','رودهن','لواسان','شمیران','البرز','خراسانرضوی',
+    'خراسانشمالی','خراسانجنوبی','آذربایجانشرقی','آذربایجانغربی','خوزستان','فارس',
+    'گیلان','مازندران','گلستان','سمنان','مرکزی','لرستان','ایلام','کهگیلویهوبویراحمد',
+    'چهارمحالوبختیاری','سیستانوبلوچستان','هرمزگان','بوشهر','کردستان','tehran',
+    'karaj','mashhad','isfahan','shiraz','tabriz','qom','ahvaz','kermanshah',
+    'urmia','rasht','zahedan','hamadan','kerman','yazd','ardabil','bandarabbas',
+    'arak','zanjan','sanandaj','qazvin','gorgan','sari','babol','alborz'];
+  function genericCityCanon(s) {
+    return canonicalPlaceName(s).replace(/[،,.\-]/g, '');
+  }
+  function isGenericCityPlace(name, address) {
+    var c = genericCityCanon(name);
+    if (!c || c === 'home' || c === 'work') return false;
+    var prefixed = /^(شهر|استان|شهرستان)(.+)$/.exec(c);
+    if (prefixed && GENERIC_CITY_NAMES.indexOf(prefixed[2]) >= 0) return true;
+    if (GENERIC_CITY_NAMES.indexOf(c) < 0) return false;
+    var rest = genericCityCanon(address);
+    GENERIC_CITY_NAMES.concat(['ایران','iran','شهر','استان','شهرستان'])
+      .forEach(function (w) { rest = rest.split(w).join(''); });
+    return !rest;
+  }
+  function isGenericRegionNode(node) {
+    var t = String((node && (node.type || node.category || node.kind)) || '')
+      .toLowerCase().replace(/[^a-z]/g, '');
+    return ['city','region','province','state','county','districtcity']
+      .indexOf(t) >= 0;
+  }
   function cleanPlaceName(s, allowJunk) {
     s = String(s == null ? '' : s).replace(/[\\\/]+/g, ' ').replace(/\s+/g, ' ').trim();
     if (!s) return '';
@@ -676,9 +713,10 @@
   function cleanImportedPlace(place) {
     if (!place) return null;
     var p = iranishPoint(place.point || place);
-    var keep = !!(place.manual || place.starred);
+    var keep = !!place.manual;
     var name = cleanPlaceName(place.name || place.label || place.title, keep);
     if (!p || !name) return null;
+    if (!keep && isGenericCityPlace(name, place.address || '')) return null;
     var sources = [];
     (Array.isArray(place.sources) ? place.sources : [place.source]).forEach(function (s) {
       if ((s === 'snapp' || s === 'tapsi') && sources.indexOf(s) < 0) sources.push(s);
@@ -1053,9 +1091,16 @@
     var budget = 20000;
     function add(node, forcedName) {
       if (!node || typeof node !== 'object' || Array.isArray(node)) return;
-      if (hasRejectKey(node)) return;
+      if (hasRejectKey(node) || isGenericRegionNode(node)) return;
       var name = forcedName || nameOf(node);
-      if (!name && addressOf(node)) name = cleanPlaceName(addressOf(node).split(/[،,]/)[0]);
+      if (!name && addressOf(node)) {
+        var segs = addressOf(node).split(/[،,]/);
+        name = cleanPlaceName(segs[0]);
+        if (isGenericCityPlace(name, '')) {
+          name = segs.length > 1 ? cleanPlaceName(segs[1]) : '';
+          if (isGenericCityPlace(name, '')) name = '';
+        }
+      }
       var point = name ? coordsOf(node) : null;
       if (!name || !point) return;
       var place = cleanImportedPlace({ name: name, address: addressOf(node),
@@ -1257,7 +1302,7 @@
     iranishPoint: iranishPoint, isSensitiveKey: isSensitiveKey,
     placeUrlHint: placeUrlHint, canonicalPlaceName: canonicalPlaceName,
     placeKind: placeKind, cleanImportedPlace: cleanImportedPlace,
-    isJunkPlaceName: isJunkPlaceName, sortImportedPlaces: sortImportedPlaces,
+    isJunkPlaceName: isJunkPlaceName, isGenericCityPlace: isGenericCityPlace, sortImportedPlaces: sortImportedPlaces,
     reorderImportedPlace: reorderImportedPlace,
     moveImportedPlace: moveImportedPlace,
     samePlace: samePlace, mergeImportedPlaces: mergeImportedPlaces,

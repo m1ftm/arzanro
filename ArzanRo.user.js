@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ArzānRo
 // @description  قیمت و مکان‌های منتخب اسنپ و تپسی را با نشست خودت در صفحه رسمی می‌خواند و به ArzānRo برمی‌گرداند؛ سفر درخواست نمی‌کند.
-// @version      1.7.0
+// @version      1.8.0
 // @match        https://app.snapp.taxi/*
 // @match        https://app.tapsi.cab/*
 // @run-at       document-start
@@ -135,6 +135,43 @@
     if (/^[A-Za-z0-9]+([._\-][A-Za-z0-9]+)+$/.test(s)) return true;
     return GENERIC_NAMES.indexOf(canonName(s)) >= 0;
   }
+  /* Generic city/province entries (شهر تهران، کرج، استان البرز…) are
+   * service-area options, not the user's saved places. They slipped in
+   * when address shapes widened. A bare city name is generic only when
+   * its address adds nothing beyond city/province/country; a real
+   * favorite named after a city with a detailed address survives, and
+   * manual stars are never filtered. */
+  var GENERIC_CITY_NAMES = ['تهران','کرج','مشهد','اصفهان','شیراز','تبریز','قم',
+    'اهواز','کرمانشاه','ارومیه','رشت','زاهدان','همدان','کرمان','یزد','اردبیل',
+    'بندرعباس','اراک','زنجان','سنندج','قزوین','خرمآباد','گرگان','ساری','بابل',
+    'بابلسر','آمل','قائمشهر','اسلامشهر','شهریار','قدس','ملارد','ورامین','پیشوا',
+    'دماوند','پردیس','بومهن','رودهن','لواسان','شمیران','البرز','خراسانرضوی',
+    'خراسانشمالی','خراسانجنوبی','آذربایجانشرقی','آذربایجانغربی','خوزستان','فارس',
+    'گیلان','مازندران','گلستان','سمنان','مرکزی','لرستان','ایلام','کهگیلویهوبویراحمد',
+    'چهارمحالوبختیاری','سیستانوبلوچستان','هرمزگان','بوشهر','کردستان','tehran',
+    'karaj','mashhad','isfahan','shiraz','tabriz','qom','ahvaz','kermanshah',
+    'urmia','rasht','zahedan','hamadan','kerman','yazd','ardabil','bandarabbas',
+    'arak','zanjan','sanandaj','qazvin','gorgan','sari','babol','alborz'];
+  function genericCityCanon(s) {
+    return canonName(s).replace(/[،,.\-]/g, '');
+  }
+  function isGenericCityPlace(name, address) {
+    var c = genericCityCanon(name);
+    if (!c || c === 'home' || c === 'work') return false;
+    var prefixed = /^(شهر|استان|شهرستان)(.+)$/.exec(c);
+    if (prefixed && GENERIC_CITY_NAMES.indexOf(prefixed[2]) >= 0) return true;
+    if (GENERIC_CITY_NAMES.indexOf(c) < 0) return false;
+    var rest = genericCityCanon(address);
+    GENERIC_CITY_NAMES.concat(['ایران','iran','شهر','استان','شهرستان'])
+      .forEach(function (w) { rest = rest.split(w).join(''); });
+    return !rest;
+  }
+  function isGenericRegionNode(node) {
+    var t = String((node && (node.type || node.category || node.kind)) || '')
+      .toLowerCase().replace(/[^a-z]/g, '');
+    return ['city','region','province','state','county','districtcity']
+      .indexOf(t) >= 0;
+  }
   function cleanName(s) {
     s = String(s == null ? '' : s).replace(/[\\\/]+/g, ' ').replace(/\s+/g, ' ').trim();
     if (!s || /^[\d۰-۹\s+\-()]+$/.test(s) || junkName(s)) return '';
@@ -242,16 +279,25 @@
     var out = [], seen = typeof WeakSet === 'function' ? new WeakSet() : null, budget = 20000;
     var cap = max || 60;
     var stats = { candidates: 0, imported: 0, skipped: 0,
-      reasons: { duplicate: 0, invalidName: 0, invalidCoords: 0, rejected: 0, cap: 0, gated: 0 } };
+      reasons: { duplicate: 0, invalidName: 0, invalidCoords: 0, rejected: 0, cap: 0, gated: 0, genericCity: 0 } };
     function skip(reason) { stats.skipped++; stats.reasons[reason] = (stats.reasons[reason] || 0) + 1; }
     function add(node, forcedName) {
       if (!node || typeof node !== 'object' || Array.isArray(node)) return;
       stats.candidates++;
       if (hasReject(node)) { skip('rejected'); return; }
+      if (isGenericRegionNode(node)) { skip('genericCity'); return; }
       var addr = addressOf(node);
       var name = forcedName || nameOf(node);
-      if (!name && addr) name = cleanName(addr.split(/[،,]/)[0]);
+      if (!name && addr) {
+        var segs = addr.split(/[،,]/);
+        name = cleanName(segs[0]);
+        if (isGenericCityPlace(name, '')) {
+          name = segs.length > 1 ? cleanName(segs[1]) : '';
+          if (isGenericCityPlace(name, '')) name = '';
+        }
+      }
       if (!name) { skip('invalidName'); return; }
+      if (!forcedName && isGenericCityPlace(name, addr)) { skip('genericCity'); return; }
       var point = coordsOf(node);
       if (!point) { skip('invalidCoords'); return; }
       var place = { name: name, address: addr, lat: point.lat, lng: point.lng };
@@ -317,6 +363,7 @@
       validPayload: validPayload, snappBody: snappBody, tapsiBody: tapsiBody,
       parseSnapp: parseSnapp, parseTapsi: parseTapsi, nextUrl: nextUrl,
       extractFavorites: extractFavorites, extractFavoritesReport: extractFavoritesReport,
+      isGenericCityPlace: isGenericCityPlace,
       sameFavorite: sameFavorite, validImportPayload: validImportPayload,
       importNextUrl: importNextUrl };
     return;
@@ -325,7 +372,7 @@
   /* ---------- page side ---------- */
   var SERVICE = serviceForHost(location.hostname);
   if (!SERVICE) return;
-  var SCRIPT_VERSION = '۱.۷';
+  var SCRIPT_VERSION = '۱.۸';
   var FA_NAME = SERVICE === 'snapp' ? 'اسنپ' : 'تپسی';
   var FA = '۰۱۲۳۴۵۶۷۸۹';
   function faNum(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '٬').replace(/\d/g, function (d) { return FA[d]; }); }
