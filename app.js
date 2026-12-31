@@ -256,9 +256,9 @@
     setTimeout(function () { resizePickerMap(false); }, 30);
   }
   function setConfirmEnabled() { var b=$('pickerConfirm'); if(b){
-    b.disabled = revPending || pickerNeedsPoint || !candidate;
+    b.disabled = pickerNeedsPoint || !candidate;
     b.textContent = pickerNeedsPoint ? 'موقعیتت را پیدا کن یا روی نقشه بزن'
-      : revPending ? 'در حال پیدا کردن آدرس…' : (picking==='origin'?'تأیید مبدأ':'تأیید مقصد'); } }
+      : (picking==='origin'?'تأیید مبدأ':'تأیید مقصد'); } }
   /* Canvas must match the fullscreen container or tiles/labels render
    * at the home-map size and the visible city is wrong/blank. */
   function resizePickerMap(recenter) {
@@ -269,7 +269,7 @@
     if (sh) map.setPadding({ top: 0, bottom: sh.offsetHeight, left: 0, right: 0 });
     if (recenter !== false && candidate && !pinDragging && !(map.isMoving && map.isMoving())) {
       suppressMove = true;
-      map.jumpTo({ center: [candidate.lng, candidate.lat], zoom: Math.max(map.getZoom(), 14) });
+      map.jumpTo({ center: [candidate.lng, candidate.lat], zoom: map.getZoom() });
       setTimeout(function () { suppressMove = false; }, 80);
     }
     if (map.triggerRepaint) map.triggerRepaint();
@@ -292,11 +292,16 @@
     clearTimeout(revTimer);
     revTimer = setTimeout(function () {
       if (!candidate) return; var pt = candidate;
-      fetch(C.nominatimReverseUrl(pt)).then(function (r) { return r.json(); }).then(function (j) {
-        if (!candidate || C.distanceM(candidate, pt) >= 30) return;
+      var ctl = ('AbortController' in window) ? new AbortController() : null;
+      var killer = ctl ? setTimeout(function () { ctl.abort(); }, 4500) : 0;
+      fetch(C.nominatimReverseUrl(pt), ctl ? { signal: ctl.signal } : undefined)
+        .then(function (r) { return r.json(); }).then(function (j) {
+        clearTimeout(killer);
+        if (!candidate) return;
+        if (C.distanceM(candidate, pt) >= 30) { scheduleReverse(); return; }
         candidateLabel = C.parseNominatimReverse(j) || 'نقطه روی نقشه'; revPending = false; setConfirmEnabled();
         $('pickerAddr').textContent = candidateLabel; $('pickerAddr').classList.remove('wait');
-      }).catch(function () { candidateLabel='نقطه روی نقشه'; revPending=false; setConfirmEnabled(); $('pickerAddr').textContent = 'نقطه روی نقشه'; $('pickerAddr').classList.remove('wait'); });
+      }).catch(function () { clearTimeout(killer); if (!candidate) return; candidateLabel='نقطه روی نقشه'; revPending=false; setConfirmEnabled(); $('pickerAddr').textContent = 'نقطه روی نقشه'; $('pickerAddr').classList.remove('wait'); });
     }, 600);
   }
   function renderPickerPlaces() {
@@ -354,7 +359,7 @@
       if (!picking || seq !== pickerSeq) return;
       resizePickerMap(false);
       var existing = pick[which] || pick.origin || pick.destination;
-      if (existing) { flyCandidate(existing, label(which) || ''); }
+      if (existing) { flyCandidate(existing, pick[which] ? (label(which) || '') : ''); }
       else {
         /* Open on the user's city: GPS first, last known/starred while
          * it resolves, Iran overview only if nothing is known. */
@@ -387,7 +392,7 @@
     setTimeout(function () { if (map) { map.resize(); syncMarkers(); } }, 60);
   }
   $('pickerConfirm').onclick = function () {
-    if (!picking || !candidate || revPending) return;
+    if (!picking || !candidate) return;
     var which = picking;
     setPoint(which, candidate, candidateLabel || 'نقطه روی نقشه');
     if (which === 'origin' && !pick.destination) openPicker('destination');
@@ -505,13 +510,15 @@
       else setPoint(armed, { lat: e.lngLat.lat, lng: e.lngLat.lng });
     });
     map.on('move', function (e) {
-      if (!picking || pinDragging || suppressMove) return;
+      if (!picking || pinDragging || suppressMove || !(e && e.originalEvent)) return;
       if (pickerNeedsPoint && !(e && e.originalEvent)) return;
       if (e && e.originalEvent) { pickerTouched = true; pickerNeedsPoint = false; }
       updateCandidateFromCenter();
     });
     map.on('moveend', function () { if (picking && candidate && !pickerNeedsPoint) scheduleReverse(); });
     window.addEventListener('resize', function () { if (picking) resizePickerMap(true); });
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', function () {
+      if (picking) setTimeout(function () { resizePickerMap(false); }, 60); });
     window.addEventListener('orientationchange', function () {
       setTimeout(function () { if (picking) resizePickerMap(true); }, 250); });
     map.on('load', function () {
@@ -533,11 +540,12 @@
   function isIn(id) { return store('arzanro:loggedIn:' + id) === '1'; }
   function renderAccounts() {
     $('accountRow').innerHTML = ['snapp', 'tapsi'].map(function (id) {
-      return '<div class="acct"><span class="dot ' + id + '"></span><b>' + SVC[id].fa + '</b>' +
-        '<span class="st">' + (isIn(id) ? 'وارد شده‌ای' : 'وارد نشده‌ای') + '</span>' +
+      return '<div class="acct"><div class="acct-head"><span class="dot ' + id + '"></span><b>' + SVC[id].fa + '</b>' +
+        '<span class="st">' + (isIn(id) ? 'وارد شده‌ای' : 'وارد نشده‌ای') + '</span></div>' +
+        '<div class="acct-actions">' +
         (isIn(id) ? '<a href="' + SVC[id].url + '" data-login="' + id + '">ورود دوباره</a>'
           : '<a href="' + SVC[id].url + '" data-login="' + id + '">ورود</a>' +
-            '<button class="donebtn" data-done="' + id + '">وارد شدم ✓</button>') + '</div>';
+            '<button class="donebtn" data-done="' + id + '">وارد شدم ✓</button>') + '</div></div>';
     }).join('');
     $('accountRow').querySelectorAll('[data-login]').forEach(function (a) {
       a.onclick = function () { try { sessionStorage.setItem('arzanro:loginPending', a.getAttribute('data-login')); } catch (e) {} };
@@ -706,7 +714,7 @@
   /* ---------- settings / diagnostics / setup ---------- */
   function diagText() {
     var imp = null; try { imp = JSON.parse(store('arzanro:lastImportResult') || 'null'); } catch (e) {}
-    return ['ArzānRo نسخه وب ۱۱ (مثل اندروید ۰.۸.۱)',
+    return ['ArzānRo نسخه وب ۱۲ (مثل اندروید ۰.۸.۱)',
       'اسنپ: ' + (isIn('snapp') ? 'وارد شده‌ای (نشانه محلی)' : 'وارد نشده‌ای') +
       ' | تپسی: ' + (isIn('tapsi') ? 'وارد شده‌ای (نشانه محلی)' : 'وارد نشده‌ای'),
       'مکان‌های ذخیره‌شده: ' + C.faDigits(places().length),
@@ -762,11 +770,11 @@
     var hadController = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.addEventListener('controllerchange', function () {
       if (!hadController) return;
-      try { if (sessionStorage.getItem('arzanro:swReloaded') === '11') return;
-        sessionStorage.setItem('arzanro:swReloaded', '11'); } catch (e) {}
+      try { if (sessionStorage.getItem('arzanro:swReloaded') === '12') return;
+        sessionStorage.setItem('arzanro:swReloaded', '12'); } catch (e) {}
       location.reload();
     });
-    navigator.serviceWorker.register('sw.js?v=11', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('sw.js?v=12', { updateViaCache: 'none' })
       .then(function (reg) { return reg.update(); }).catch(function () {});
   }
 })();

@@ -532,6 +532,70 @@ body.picking #setupBox,body.picking #showSetup,body.settings-open #setupBox,body
 .accountrow .acct a{margin-inline-start:auto;flex:none;background:var(--primary-soft);color:var(--primary);font-weight:700;font-size:13px;border-radius:999px;padding:5px 14px;text-decoration:none;white-space:nowrap}
 .accountrow .acct .donebtn{margin-inline-start:0}
 .gobtn{text-decoration:none}
+
+/* ---------- web v12: iPhone widths 360-430, no overlap/clipping ---------- */
+html,body{overflow-x:hidden;max-width:100%}
+body{padding-inline:14px}
+.card,.sheet,.accountrow,#main,#setupBox{min-width:0;max-width:100%}
+.mapwrap{height:38dvh;min-height:300px}
+.sheet{padding:16px}
+.field{min-width:0;padding-inline:12px}
+.fieldmain{min-width:0}
+.fieldmain .ftext{display:block;max-width:100%}
+.importhead{flex-wrap:wrap}
+.importhead b{flex:none}
+.importbtn{flex:none;font-size:13px;padding:6px 12px;white-space:nowrap}
+.importempty{font-size:13px;line-height:1.8}
+.manualduo{gap:8px}
+.manualduo button{flex:1 1 0;min-width:0;white-space:nowrap;font-size:13px;padding:8px 6px}
+.accountrow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.accountrow .acct{flex-direction:column;align-items:stretch;gap:8px;padding:10px;min-width:0;overflow:hidden}
+.accountrow .acct-head{display:flex;align-items:center;gap:7px;min-width:0}
+.accountrow .acct-head b{flex:none}
+.accountrow .acct .st{font-size:12.5px;white-space:nowrap}
+.accountrow .acct-actions{display:flex;gap:6px;min-width:0}
+.accountrow .acct-actions a,.accountrow .acct-actions button{flex:1 1 0;min-width:0;margin:0;min-height:38px;
+  display:flex;align-items:center;justify-content:center;text-align:center;white-space:nowrap;
+  font-size:12.5px;padding:5px 6px;border-radius:999px}
+.accountrow .acct-actions button{background:#fff;border:1px solid var(--border);color:var(--primary)}
+.empty{padding:18px 16px 14px}
+.empty .art{width:104px;height:72px;margin-bottom:2px}
+.empty h2{font-size:17px}
+.empty p{font-size:13px}
+.steps{margin:12px 0 2px}
+.steps li{margin-top:9px;font-size:13.5px;line-height:1.7}
+.steps .n{width:24px;height:24px;font-size:12.5px}
+.duo button{min-width:0;white-space:nowrap}
+.svc{min-width:0}
+.mono{min-width:70px;padding:0 12px}
+.badge{padding:3px 9px;font-size:12px}
+#pickerSheet{max-height:58dvh;padding:8px 16px calc(14px + env(safe-area-inset-bottom));touch-action:pan-y;-webkit-overflow-scrolling:touch}
+#pickerSheet h2{font-size:21px;margin:2px 0 8px}
+#pickerHint{font-size:12.5px;margin:-2px 0 8px;line-height:1.7}
+.pickeraddr{min-height:50px;padding:8px 14px}
+#pickerPlaces .importedchip{min-height:46px}
+#pickerConfirm{height:56px;min-height:56px;margin-top:12px;position:sticky;bottom:0;z-index:2}
+#pickerGpsBtn{height:48px;min-height:48px;padding:0 14px;font-size:14px}
+#zoomCtl button{width:48px;height:48px;min-height:48px;font-size:24px}
+#centerPin{min-width:88px;min-height:88px;padding:14px 18px 0}
+#settings .box{padding:18px 16px 16px}
+.favrow{gap:6px;padding:6px 8px}
+.favrow .favbtn{width:36px;height:36px;min-height:36px}
+.favrow .draghandle{width:36px}
+@media (max-width:380px){
+  body{padding-inline:12px;font-size:15.5px}
+  .sheet{padding:14px}
+  .field .flabel{width:30px}
+  .searchbtn,.clearbtn{width:34px;height:34px;min-height:34px}
+  .importhead b{font-size:14px}
+  .importbtn{font-size:12.5px;padding:6px 10px}
+  .manualduo button{font-size:12.5px}
+  .accountrow .acct{padding:9px 8px}
+  .accountrow .acct .st{font-size:12px}
+  .accountrow .acct-actions a,.accountrow .acct-actions button{font-size:12px;padding:5px 3px}
+  .price .num{font-size:34px}
+  .mono{min-width:64px;font-size:16px}
+}
 </style>
 </head>
 <body>
@@ -596,7 +660,7 @@ body.picking #setupBox,body.picking #showSetup,body.settings-open #setupBox,body
     <div id="importedBox"></div>
     <div class="importnote" id="importNote"></div>
     <div class="manualduo">
-      <button id="savePlaceBtn">★ ذخیره این نقطه با اسم</button>
+      <button id="savePlaceBtn">★ ذخیره نقطه</button>
       <button id="setupBtn">راه‌اندازی آیفون</button>
     </div>
   </div>
@@ -611,7 +675,7 @@ body.picking #setupBox,body.picking #showSetup,body.settings-open #setupBox,body
 <div id="settings" role="dialog" aria-label="تنظیمات">
   <div class="box">
     <h2>تنظیمات</h2>
-    <div class="verline">ArzānRo — نسخه وب ۱۱ (مثل اندروید ۰.۸.۱)</div>
+    <div class="verline">ArzānRo — نسخه وب ۱۲ (مثل اندروید ۰.۸.۱)</div>
     <section class="favorder" aria-label="مکان‌های منتخب">
       <h3>مکان‌های منتخب</h3>
       <p class="favhint">جایشان را با دسته‌ی سمت چپ بکش یا با دکمه‌های بالا و پایین جابه‌جا کن؛ ترتیبشان در صفحه‌ی اصلی هم همین می‌شود.</p>
@@ -635,7 +699,7 @@ body.picking #setupBox,body.picking #showSetup,body.settings-open #setupBox,body
 </details>
 <div class="about">
   <b>درباره</b><br>
-  ArzānRo نسخه وب ۱۱ — نمونه اولیه شخصی و غیررسمی است و هیچ ارتباطی با اسنپ و تپسی ندارد.
+  ArzānRo نسخه وب ۱۲ — نمونه اولیه شخصی و غیررسمی است و هیچ ارتباطی با اسنپ و تپسی ندارد.
   مبدأ و مقصد را یک بار روی نقشه همین برنامه انتخاب می‌کنی؛ سروری در کار نیست و مکان‌ها فقط روی گوشی خودت ذخیره می‌شوند.
   مکان‌های ذخیره‌شده حسابت هم داخل صفحه رسمی خود سرویس‌ها خوانده می‌شوند و فقط روی گوشی خودت می‌مانند.
   ورود فقط داخل صفحه رسمی خود سرویس‌ها انجام می‌شود. این برنامه فقط قیمت می‌پرسد و هرگز سفر درخواست نمی‌دهد؛
@@ -658,7 +722,7 @@ body.picking #setupBox,body.picking #showSetup,body.settings-open #setupBox,body
   <button class="soft" id="setupDoneBtn" type="button">انجام شد، این بخش را پنهان کن</button>
 </section>
 <button id="showSetup" type="button">نمایش راه‌اندازی آیفون</button>
-<div class="credit" id="homeCredit">نسخه وب ۱۱ · By : M1FTM</div>
+<div class="credit" id="homeCredit">نسخه وب ۱۲ · By : M1FTM</div>
 
 <div id="centerCross" aria-hidden="true">+</div>
 <div id="zoomCtl"><button id="zoomIn" aria-label="بزرگ‌نمایی">+</button><button id="zoomOut" aria-label="کوچک‌نمایی">−</button></div>
@@ -731,6 +795,6 @@ body.picking #setupBox,body.picking #showSetup,body.settings-open #setupBox,body
 <script src="tapsi-style.js"></script>
 <script src="maplibre/maplibre-gl.js"></script>
 <script src="glyphs.js"></script>
-<script src="app.js?v=11"></script>
+<script src="app.js?v=12"></script>
 </body>
 </html>
