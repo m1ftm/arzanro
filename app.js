@@ -90,7 +90,15 @@
   function initMap() {
     if (typeof maplibregl === 'undefined' || !window.ArzanTapsiStyle) { $('map').innerHTML = '<div class="mapfail">نقشه لود نشد؛ اینترنت را بررسی کن.</div>'; return; }
     var style = JSON.parse(JSON.stringify(window.ArzanTapsiStyle.style));
-    style.glyphs = new URL('glyphs/{fontstack}/{range}.pbf', location.href).href;
+    style.glyphs = 'arzan-glyphs://{fontstack}/{range}';
+    try { maplibregl.addProtocol('arzan-glyphs', function (params) {
+      var key = decodeURIComponent(params.url.replace('arzan-glyphs://', ''));
+      var b64 = (window.ArzanGlyphs || {})[key];
+      if (!b64) return Promise.resolve({ data: new ArrayBuffer(0) });
+      var bin = atob(b64), buf = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+      return Promise.resolve({ data: buf.buffer });
+    }); } catch (e) {}
     try { maplibregl.setRTLTextPlugin(new URL('maplibre/mapbox-gl-rtl-text.js', location.href).href, null, true); } catch (e) {}
     map = new maplibregl.Map({ container: 'map', style: style, center: [51.389, 35.6892], zoom: 11.5,
       minZoom: 5, maxZoom: 18, attributionControl: false, dragRotate: false, pitchWithRotate: false });
