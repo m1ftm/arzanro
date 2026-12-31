@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ArzānRo
 // @description  قیمت و مکان‌های منتخب اسنپ و تپسی را با نشست خودت در صفحه رسمی می‌خواند و به ArzānRo برمی‌گرداند؛ سفر درخواست نمی‌کند.
-// @version      1.2.0
+// @version      1.2.1
 // @match        https://app.snapp.taxi/*
 // @match        https://app.tapsi.cab/*
 // @run-at       document-start
@@ -75,7 +75,16 @@
     });
     return out;
   }
-  var TAPSI_NAMES = { STANDARD: 'عادی', WAIT_AND_SAVE: 'عجله ندارم', PLUS: 'تپسی پلاس', TAPSI_MOTO: 'تپسی‌موتو' };
+  var TAPSI_NAMES = { STANDARD: 'عادی', WAIT_AND_SAVE: 'عجله ندارم', PLUS: 'تپسی پلاس', TAPSI_MOTO: 'تپسی‌موتو',
+    SHARED: 'سرویس با همسفر', SHARE: 'سرویس با همسفر', SHARED_RIDE: 'سرویس با همسفر',
+    CARPOOL: 'سرویس با همسفر', POOL: 'سرویس با همسفر', LINE: 'سرویس با همسفر',
+    TAPSI_LINE: 'سرویس با همسفر', HAMSAFAR: 'سرویس با همسفر' };
+  function tapsiName(s) {
+    if (TAPSI_NAMES[s.key]) return TAPSI_NAMES[s.key];
+    var label = [s.title, s.name, s.subtitle, s.description].join(' ');
+    if (/همسفر|shared|carpool/i.test(label)) return 'سرویس با همسفر';
+    return 'سرویس دیگر';
+  }
   function parseTapsi(json) {
     if (!json || !json.data || !Array.isArray(json.data.tabs)) return null;
     var out = [];
@@ -86,7 +95,7 @@
         if (!s || s.isAvailable === false || !Array.isArray(s.prices)) return;
         var step = s.prices[s.defaultPriceStep || 0] || s.prices[0];
         if (!step || !(step.passengerShare > 0)) return;
-        out.push({ id: String(s.key || ''), name: TAPSI_NAMES[s.key] || 'سرویس دیگر',
+        out.push({ id: String(s.key || ''), name: tapsiName(s),
           priceToman: Math.round(step.passengerShare), etaMin: null, standard: s.key === 'STANDARD' });
       });
     });

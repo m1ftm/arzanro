@@ -201,8 +201,17 @@
 
   /* ---------- Tapsi ---------- */
   var TAPSI_NAMES = {
-    STANDARD: 'عادی', WAIT_AND_SAVE: 'عجله ندارم', PLUS: 'تپسی پلاس', TAPSI_MOTO: 'تپسی‌موتو'
+    STANDARD: 'عادی', WAIT_AND_SAVE: 'عجله ندارم', PLUS: 'تپسی پلاس', TAPSI_MOTO: 'تپسی‌موتو',
+    SHARED: 'سرویس با همسفر', SHARE: 'سرویس با همسفر', SHARED_RIDE: 'سرویس با همسفر',
+    CARPOOL: 'سرویس با همسفر', POOL: 'سرویس با همسفر', LINE: 'سرویس با همسفر',
+    TAPSI_LINE: 'سرویس با همسفر', HAMSAFAR: 'سرویس با همسفر'
   };
+  function tapsiName(s) {
+    if (TAPSI_NAMES[s.key]) return TAPSI_NAMES[s.key];
+    var label = [s.title, s.name, s.subtitle, s.description].join(' ');
+    if (/همسفر|shared|carpool/i.test(label)) return 'سرویس با همسفر';
+    return 'سرویس دیگر';
+  }
   function tapsiPriceBody(points, now) {
     var t = now == null ? Date.now() : now;
     var ll = function (p) { return { latitude: +p.lat, longitude: +p.lng }; };
@@ -240,7 +249,7 @@
         if (!step || !(step.passengerShare > 0)) return;
         options.push({
           id: String(s.key || ''),
-          name: TAPSI_NAMES[s.key] || 'سرویس دیگر',
+          name: tapsiName(s),
           priceToman: Math.round(step.passengerShare), // Tapsi answers in toman
           etaMin: tapsiTripMinutes(s.subtitle, now),
           standard: s.key === 'STANDARD'
