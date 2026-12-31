@@ -889,6 +889,11 @@
         skipReasons: (d.skipReasons && typeof d.skipReasons === 'object') ? d.skipReasons : {},
         reason: String(d.reason || s.status),
         signedIn: String(d.signedIn || 'unknown'), uiClicked: !!d.uiClicked,
+        uiAttempts: +d.uiAttempts || 0, fetchSeen: +d.fetchSeen || 0, xhrSeen: +d.xhrSeen || 0,
+        wsSeen: +d.wsSeen || 0, perfSeen: +d.perfSeen || 0, perfHinted: +d.perfHinted || 0,
+        replayed: +d.replayed || 0, frameScanned: +d.frameScanned || 0,
+        statuses: (d.statuses && typeof d.statuses === 'object') ? d.statuses : {},
+        hookAtMs: +d.hookAtMs || 0, hookReadyState: String(d.hookReadyState || ''),
         hintKeys: Array.isArray(d.hintKeys) ? d.hintKeys.slice(0, 20) : [],
         paths: Array.isArray(d.paths) ? d.paths.slice(0, 10) : [] };
       if (provenanceSkipped) diag[id].skipReasons.provenance =
@@ -968,12 +973,19 @@
       ' | واردشده ' + C.faDigits(d.imported || 0) +
       ' | ردشده ' + C.faDigits(d.skipped || 0) +
       (reasons ? ' (' + reasons + ')' : '') +
+      ' | fetch ' + C.faDigits(d.fetchSeen || 0) + ' xhr ' + C.faDigits(d.xhrSeen || 0) +
+      ' ws ' + C.faDigits(d.wsSeen || 0) + ' فریم ' + C.faDigits(d.frameScanned || 0) +
+      ' | عملکرد ' + C.faDigits(d.perfSeen || 0) + '/' + C.faDigits(d.perfHinted || 0) +
+      ' بازپخش ' + C.faDigits(d.replayed || 0) +
+      ' | وضعیت‌ها ' + JSON.stringify(d.statuses || {}) +
+      ' | کلیک مکان‌ها ' + (d.uiClicked ? 'شد' : 'نشد') + ' (' + C.faDigits(d.uiAttempts || 0) + ')' +
+      ' | هوک ' + C.faDigits(d.hookAtMs || 0) + 'ms/' + (d.hookReadyState || '—') +
       (d.paths && d.paths.length ? ' | مسیرها ' + d.paths.join('، ') : '') +
       (d.hintKeys && d.hintKeys.length ? ' | کلیدها ' + d.hintKeys.join('، ') : '');
   }
   function diagText() {
     var imp = null; try { imp = JSON.parse(store('arzanro:lastImportResult') || 'null'); } catch (e) {}
-    return ['ArzānRo نسخه وب ۱۹ (مثل اندروید ۰.۸.۲)',
+    return ['ArzānRo نسخه وب ۲۰ (مثل اندروید ۰.۸.۲)',
       'اسنپ: ' + (isIn('snapp') ? 'وارد شده‌ای (نشانه محلی)' : 'وارد نشده‌ای') +
       ' | تپسی: ' + (isIn('tapsi') ? 'وارد شده‌ای (نشانه محلی)' : 'وارد نشده‌ای'),
       'مکان‌های ذخیره‌شده: ' + C.faDigits(places().length) + ' روی «' + entryModeFa() + '»' +
@@ -1047,11 +1059,11 @@
     var hadController = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.addEventListener('controllerchange', function () {
       if (!hadController) return;
-      try { if (sessionStorage.getItem('arzanro:swReloaded') === '19') return;
-        sessionStorage.setItem('arzanro:swReloaded', '19'); } catch (e) {}
+      try { if (sessionStorage.getItem('arzanro:swReloaded') === '20') return;
+        sessionStorage.setItem('arzanro:swReloaded', '20'); } catch (e) {}
       location.reload();
     });
-    navigator.serviceWorker.register('sw.js?v=19', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('sw.js?v=20', { updateViaCache: 'none' })
       .then(function (reg) { return reg.update(); }).catch(function () {});
   }
 })();

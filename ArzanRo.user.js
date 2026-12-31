@@ -1,13 +1,12 @@
 // ==UserScript==
 // @name         ArzānRo
 // @description  قیمت و مکان‌های منتخب اسنپ و تپسی را با نشست خودت در صفحه رسمی می‌خواند و به ArzānRo برمی‌گرداند؛ سفر درخواست نمی‌کند.
-// @version      1.6.0
+// @version      1.7.0
 // @match        https://app.snapp.taxi/*
 // @match        https://app.tapsi.cab/*
 // @run-at       document-start
 // @inject-into  page
 // @grant        none
-// @noframes
 // ==/UserScript==
 /* ArzānRo iPhone userscript. Runs ONLY inside the official Snapp/Tapsi
  * passenger pages. It asks the price for the route ArzānRo put in the URL
@@ -326,7 +325,7 @@
   /* ---------- page side ---------- */
   var SERVICE = serviceForHost(location.hostname);
   if (!SERVICE) return;
-  var SCRIPT_VERSION = '۱.۶';
+  var SCRIPT_VERSION = '۱.۷';
   var FA_NAME = SERVICE === 'snapp' ? 'اسنپ' : 'تپسی';
   var FA = '۰۱۲۳۴۵۶۷۸۹';
   function faNum(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '٬').replace(/\d/g, function (d) { return FA[d]; }); }
@@ -505,8 +504,15 @@
   /* ---------- favorite import: watch THIS session's network only ---------- */
   var importFound = [];
   var importEpoch = null;
+  var hookAtMs = -1, hookReadyState = '';
+  try { hookAtMs = Math.round(performance.now()); hookReadyState = document.readyState; } catch (e) {}
   var importDiag = { scanned: 0, json: 0, hinted: 0, found: 0, candidates: 0, imported: 0,
-    skipped: 0, skipReasons: {}, uiClicked: false, uiAttempts: 0, hintKeys: [], paths: [] };
+    skipped: 0, skipReasons: {}, uiClicked: false, uiAttempts: 0, hintKeys: [], paths: [],
+    fetchSeen: 0, xhrSeen: 0, wsSeen: 0, perfSeen: 0, perfHinted: 0, replayed: 0,
+    statuses: {}, frameScanned: 0 };
+  function noteStatus(st) { var k = String(st || 0); importDiag.statuses[k] = (importDiag.statuses[k] || 0) + 1; }
+  var IS_TOP = true;
+  try { IS_TOP = window.top === window; } catch (e) { IS_TOP = false; }
   function noteSkip(reason, count) {
     importDiag.skipped += count || 1;
     importDiag.skipReasons[reason] = (importDiag.skipReasons[reason] || 0) + (count || 1);
@@ -584,23 +590,50 @@
     });
     importDiag.found = importFound.length;
     importDiag.imported = importFound.length;
+    if (!IS_TOP) {
+      try { window.parent.postMessage({ arzanroFrame: 1, service: SERVICE,
+        scanned: importDiag.scanned, places: importFound }, location.origin); } catch (e) {}
+    }
   }
+  if (IS_TOP) window.addEventListener('message', function (e) {
+    try {
+      if (e.origin !== location.origin || !e.data || e.data.arzanroFrame !== 1 ||
+          e.data.service !== SERVICE || !Array.isArray(e.data.places)) return;
+      importDiag.frameScanned = Math.max(importDiag.frameScanned, +e.data.scanned || 0);
+      e.data.places.slice(0, 60).forEach(function (pl) {
+        if (!pl || !cleanName(pl.name) || !iranPoint(pl.lat, pl.lng)) return;
+        var place = { name: cleanName(pl.name), address: String(pl.address || '').slice(0, 160),
+          lat: +pl.lat, lng: +pl.lng };
+        if (!importFound.some(function (x) { return sameFavorite(x, place); }) &&
+            importFound.length < 60) importFound.push(place);
+      });
+      importDiag.found = importFound.length;
+      importDiag.imported = importFound.length;
+    } catch (err) {}
+  });
+  var nativeFetchRef = null;
   function hookNetwork() {
     if (window.__arzanHooked) return;
     window.__arzanHooked = true;
+    try { hookAtMs = Math.round(performance.now()); hookReadyState = document.readyState; } catch (e) {}
     var nativeFetch = window.fetch;
-    if (typeof nativeFetch === 'function') {
+    nativeFetchRef = typeof nativeFetch === 'function' ? nativeFetch : null;
+    if (nativeFetchRef) {
       window.fetch = function () {
         var args = arguments;
         var url = '';
         try { url = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url) || ''; } catch (e) {}
+        var watched = ownHost(url);
+        if (watched) { importDiag.fetchSeen++; importDiag.scanned++; }
         return nativeFetch.apply(this, args).then(function (r) {
           try {
-            if (r && r.ok && ownHost(url)) { importDiag.scanned++;
-              r.clone().json().then(function (j) { scanJson(url, j); }, function () {}); }
+            if (watched) {
+              noteStatus(r && r.status);
+              if (r && r.ok) r.clone().json().then(function (j) { scanJson(url, j); }, function () {});
+            }
           } catch (e) {}
           return r;
-        });
+        }, function (err) { if (watched) noteStatus(0); throw err; });
       };
     }
     var XHR = window.XMLHttpRequest;
@@ -609,17 +642,125 @@
       XHR.prototype.open = function (method, url) { this.__arzanUrl = url; return open.apply(this, arguments); };
       XHR.prototype.send = function () {
         var xhr = this;
+        var watched = ownHost(xhr.__arzanUrl || '');
+        if (watched) { importDiag.xhrSeen++; importDiag.scanned++; }
         xhr.addEventListener('load', function () {
           try {
-            if (xhr.status >= 200 && xhr.status < 300 && ownHost(xhr.__arzanUrl || '') &&
-                typeof xhr.responseText === 'string' && xhr.responseText.length < 2000000) {
-              importDiag.scanned++;
-              scanJson(xhr.__arzanUrl, JSON.parse(xhr.responseText));
+            if (!watched) return;
+            noteStatus(xhr.status);
+            if (xhr.status < 200 || xhr.status >= 300) return;
+            var rt = xhr.responseType || '';
+            if (rt === 'json') { if (xhr.response) scanJson(xhr.__arzanUrl, xhr.response); }
+            else if (rt === '' || rt === 'text') {
+              if (typeof xhr.responseText === 'string' && xhr.responseText.length < 2000000)
+                scanJson(xhr.__arzanUrl, JSON.parse(xhr.responseText));
+            } else if (rt === 'blob' && xhr.response && xhr.response.text) {
+              xhr.response.text().then(function (t) {
+                try { if (t.length < 2000000) scanJson(xhr.__arzanUrl, JSON.parse(t)); } catch (e) {}
+              }, function () {});
             }
           } catch (e) {}
         });
+        xhr.addEventListener('error', function () { if (watched) noteStatus(0); });
         return send.apply(this, arguments);
       };
+    }
+    /* Some SPAs deliver account data over WebSocket; parse text JSON only. */
+    try {
+      var NativeWS = window.WebSocket;
+      if (typeof NativeWS === 'function' && !NativeWS.__arzanHooked) {
+        var HookedWS = function (url, protocols) {
+          var ws = protocols ? new NativeWS(url, protocols) : new NativeWS(url);
+          try {
+            var watched = ownHost(String(url || '').replace(/^wss:/i, 'https:').replace(/^ws:/i, 'http:'));
+            ws.addEventListener('message', function (ev) {
+              try {
+                if (!watched || typeof ev.data !== 'string' || ev.data.length > 2000000) return;
+                importDiag.wsSeen++; importDiag.scanned++;
+                scanJson(String(url), JSON.parse(ev.data));
+              } catch (e) {}
+            });
+          } catch (e) {}
+          return ws;
+        };
+        HookedWS.prototype = NativeWS.prototype;
+        HookedWS.CONNECTING = NativeWS.CONNECTING; HookedWS.OPEN = NativeWS.OPEN;
+        HookedWS.CLOSING = NativeWS.CLOSING; HookedWS.CLOSED = NativeWS.CLOSED;
+        HookedWS.__arzanHooked = true;
+        window.WebSocket = HookedWS;
+      }
+    } catch (e) {}
+  }
+  /* If injection happened after the page's own favorites request, the hook
+   * never sees its body — but PerformanceResourceTiming still lists the
+   * URL. Replay ONLY such evidence-based, hinted GETs with this session. */
+  var replayedUrls = {};
+  function pollPerformance() {
+    try {
+      var entries = performance.getEntriesByType('resource') || [];
+      var seen = 0, hinted = 0;
+      entries.forEach(function (en) {
+        if (!en || !ownHost(en.name)) return;
+        if (!/api|gateway|passenger|account|profile|address|favorite|saved/i.test(en.name)) return;
+        seen++;
+        if (!/(favorites?|favourites?|saved|address)/i.test(en.name)) return;
+        hinted++;
+        var dp = diagPath(en.name);
+        if (dp && importDiag.paths.indexOf(dp) < 0 && importDiag.paths.length < 10) importDiag.paths.push(dp);
+        if (replayedUrls[en.name] || !nativeFetchRef) return;
+        replayedUrls[en.name] = true;
+        importDiag.replayed++;
+        nativeFetchRef.call(window, en.name, { credentials: 'include',
+          headers: { accept: 'application/json' } }).then(function (r) {
+          noteStatus(r && r.status);
+          if (r && r.ok) return r.clone().json().then(function (j) { scanJson(en.name, j); }, function () {});
+        }, function () { noteStatus(0); });
+      });
+      importDiag.perfSeen = Math.max(importDiag.perfSeen, seen);
+      importDiag.perfHinted = Math.max(importDiag.perfHinted, hinted);
+    } catch (e) {}
+  }
+  function diagText(extra) {
+    var d = importDiag;
+    var lines = ['ArzānRo عیب‌یابی آوردن مکان‌ها',
+      'سرویس: ' + FA_NAME + ' | اسکریپت: ' + SCRIPT_VERSION,
+      'پاسخ شبکه: ' + d.scanned + ' (fetch ' + d.fetchSeen + '، xhr ' + d.xhrSeen +
+        '، ws ' + d.wsSeen + '، فریم ' + d.frameScanned + ')',
+      'json: ' + d.json + ' | منتخب‌نما: ' + d.hinted + ' | عملکرد: ' + d.perfSeen +
+        ' | عملکرد منتخب‌نما: ' + d.perfHinted + ' | بازپخش: ' + d.replayed,
+      'نامزد: ' + d.candidates + ' | واردشده: ' + importFound.length + ' | ردشده: ' + d.skipped +
+        ' ' + JSON.stringify(d.skipReasons),
+      'وضعیت‌ها: ' + JSON.stringify(d.statuses),
+      'باز کردن بخش مکان‌ها: ' + (d.uiClicked ? 'کلیک شد' : 'کلیک نشد') + ' (' + d.uiAttempts + ' تلاش)',
+      'هوک شبکه: ' + hookAtMs + 'ms / ' + hookReadyState,
+      'مسیرها: ' + (d.paths.join(' ، ') || '—'),
+      'کلیدها: ' + (d.hintKeys.join(' ، ') || '—')];
+    if (extra) lines.push(extra);
+    return lines.join('\n');
+  }
+  function copyDiag(extra) {
+    var text = diagText(extra);
+    var done = function () {
+      var b = document.getElementById('arzanro-copydiag');
+      if (b) b.textContent = 'کپی شد ✓ همین متن را برای ارزان‌رو بفرست';
+    };
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(text, done); });
+        return;
+      }
+    } catch (e) {}
+    fallbackCopy(text, done);
+  }
+  function fallbackCopy(text, done) {
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = text; ta.style.cssText = 'position:fixed;opacity:0';
+      document.body.appendChild(ta); ta.select();
+      document.execCommand('copy'); ta.remove(); done();
+    } catch (e) {
+      var b = document.getElementById('arzanro-copydiag');
+      if (b) b.textContent = 'کپی نشد؛ از این پنل اسکرین‌شات بگیر';
     }
   }
   function importReasonFa(reason) {
@@ -629,7 +770,7 @@
       'no-explicit-favorites': 'پاسخ‌های شبکه‌ی این صفحه هیچ منتخب صریحی (favorites/savedAddresses/خانه/محل کار) نداشت؛ پیشنهاد و سفر عمداً وارد نمی‌شود.' }[reason] || reason;
   }
   function tryOpenFavoritesUi() {
-    if (!document.body || importDiag.uiAttempts >= 2) return;
+    if (!document.body || importDiag.uiAttempts >= 6) return;
     importDiag.uiAttempts++;
     var els = document.querySelectorAll('button,[role="button"],a,li,div,span');
     for (var i = 0; i < els.length; i++) {
@@ -637,10 +778,23 @@
       if (!e.getClientRects().length || e.children.length > 4) continue;
       var t = String(e.textContent || '').replace(/\s+/g, ' ').trim();
       if (t.length > 40) continue;
-      if (/مکان‌های ذخیره|آدرس‌های ذخیره|مکان‌های منتخب|آدرس‌های منتخب|saved places|favorites/i.test(t) &&
-          !/درخواست|پرداخت|لغو/.test(t)) {
+      if (/مکان‌های ذخیره|آدرس‌های ذخیره|مکان‌های منتخب|آدرس‌های منتخب|آدرس‌های من|مکان‌های من|منتخب|ذخیره‌شده|خانه و محل کار|saved places|favorites|my addresses/i.test(t) &&
+          !/درخواست|پرداخت|لغو|حذف/.test(t)) {
         importDiag.uiClicked = true;
         try { e.click(); } catch (err) {}
+        return;
+      }
+    }
+    /* Saved places often live behind profile/menu; open that first, the
+     * next attempt then finds the saved-places row. */
+    for (var j = 0; j < els.length; j++) {
+      var m = els[j];
+      if (!m.getClientRects().length || m.children.length > 4) continue;
+      var mt = String(m.textContent || '').replace(/\s+/g, ' ').trim();
+      if (mt.length > 30) continue;
+      if (/^(حساب کاربری|پروفایل|حساب من|منوی کاربری|profile|account|menu)$/i.test(mt) ||
+          /حساب کاربری|پروفایل من/.test(mt)) {
+        try { m.click(); } catch (err2) {}
         return;
       }
     }
@@ -650,7 +804,9 @@
    * document keeps cancel/skip/next/retry working regardless. */
   var importCtl = null;
   document.addEventListener('click', function (e) {
-    if (!importCtl || !e.target || !e.target.id) return;
+    if (!e.target || !e.target.id) return;
+    if (e.target.id === 'arzanro-copydiag') { e.preventDefault(); copyDiag(); return; }
+    if (!importCtl) return;
     var id = e.target.id;
     if (id === 'arzanro-cancel-wait') { e.preventDefault(); importCtl.cancelWait(); }
     else if (id === 'arzanro-skip') { e.preventDefault(); importCtl.finish(); }
@@ -658,18 +814,23 @@
     else if (id === 'arzanro-next') { e.preventDefault(); importCtl.goNext(); }
     else if (id === 'arzanro-retry') { e.preventDefault(); importCtl.retry(); }
     else if (id === 'arzanro-close') { e.preventDefault(); importCtl.close(); }
+    else if (id === 'arzanro-copydiag') { e.preventDefault(); copyDiag(); }
   }, true);
 
   function runImport(p) {
     hookNetwork();
     var started = Date.now(), lastFoundAt = 0, lastCount = importFound.length;
     var finished = false, cancelled = false, navTimer = 0, countTimer = 0, navigated = false;
-    var WAIT_MS = 20000;
+    var WAIT_MS = SERVICE === 'tapsi' ? 30000 : 24000;
     var statusLine = function () {
       var elapsed = Date.now() - started;
       var remain = Math.max(0, Math.ceil((WAIT_MS - elapsed) / 1000));
       return 'در حال خواندن مکان‌های منتخب ' + FA_NAME + ' از حساب فعالت…' +
         '<br>پاسخ شبکه دیده‌شده: ' + faNum(importDiag.scanned) +
+        ' (fetch ' + faNum(importDiag.fetchSeen) + ' · xhr ' + faNum(importDiag.xhrSeen) +
+        ' · ws ' + faNum(importDiag.wsSeen) + ' · فریم ' + faNum(importDiag.frameScanned) + ')' +
+        '<br>منتخب‌نما: ' + faNum(importDiag.hinted) +
+        ' · عملکرد منتخب‌نما: ' + faNum(importDiag.perfHinted) +
         ' · نامزد منتخب: ' + faNum(importDiag.candidates) +
         ' · واردشده: ' + faNum(importFound.length) +
         ' · ردشده: ' + faNum(importDiag.skipped) +
@@ -681,6 +842,7 @@
       return '<b style="font-size:17px">ArzānRo · اسکریپت ' + SCRIPT_VERSION + '</b>' +
         '<div id="arzanro-import-status">' + statusLine() + '</div>' +
         '<button id="arzanro-skip" style="' + BTN + ';margin-top:10px">همین حالا ادامه بده ‹</button>' +
+        '<button id="arzanro-copydiag" style="' + BTN2 + '">کپی عیب‌یابی</button>' +
         '<button id="arzanro-cancel-wait" style="' + BTN2 + '">لغو زنجیره</button>';
     };
     onReady(function () { if (!finished && !cancelled) panel(waitHtml()); });
@@ -703,7 +865,12 @@
         hinted: importDiag.hinted, found: places.length,
         candidates: importDiag.candidates, imported: places.length,
         skipped: importDiag.skipped, skipReasons: importDiag.skipReasons,
-        uiClicked: importDiag.uiClicked, reason: reason,
+        uiClicked: importDiag.uiClicked, uiAttempts: importDiag.uiAttempts,
+        fetchSeen: importDiag.fetchSeen, xhrSeen: importDiag.xhrSeen, wsSeen: importDiag.wsSeen,
+        perfSeen: importDiag.perfSeen, perfHinted: importDiag.perfHinted,
+        replayed: importDiag.replayed, statuses: importDiag.statuses,
+        frameScanned: importDiag.frameScanned, hookAtMs: hookAtMs,
+        hookReadyState: hookReadyState, reason: reason,
         signedIn: guess === true ? 'yes' : guess === false ? 'no' : 'unknown',
         waitedMs: Date.now() - started,
         hintKeys: importDiag.hintKeys.slice(0, 20), paths: importDiag.paths.slice(0, 10) };
@@ -730,7 +897,8 @@
           ' · نامزد: ' + faNum(diag.candidates) +
           ' · واردشده: ' + faNum(diag.imported) +
           ' · ردشده: ' + faNum(diag.skipped) + '</div>' +
-          '<button id="arzanro-retry" style="' + BTN2 + '">دوباره بخوان</button>';
+          '<button id="arzanro-retry" style="' + BTN2 + '">دوباره بخوان</button>' +
+          '<button id="arzanro-copydiag" style="' + BTN2 + '">کپی عیب‌یابی</button>';
       }
       /* Chain ALWAYS continues (even 0 found / auth) unless user cancels;
        * the reason travels back to ArzānRo instead of stopping in Snapp. */
@@ -740,6 +908,7 @@
         goText + ' <span id="arzanro-count">۳</span></div>';
       body += '<a id="arzanro-next" href="' + next + '" style="' + BTN + ';margin-top:10px">' + nextLabel + '</a>' +
         '<button id="arzanro-cancel" style="' + BTN2 + '">لغو رفتن خودکار</button>' +
+        (result.status === 'ok' ? '<button id="arzanro-copydiag" style="' + BTN2 + '">کپی عیب‌یابی</button>' : '') +
         '<button id="arzanro-close" style="' + BTN2 + '">بستن</button>';
       importCtl = {
         finish: finish,
@@ -761,7 +930,7 @@
       importCtl.retry = function () {
         clearTimeout(navTimer); clearInterval(countTimer);
         importFound = []; importEpoch = null;
-        importDiag = { scanned: 0, json: 0, hinted: 0, found: 0, candidates: 0, imported: 0, skipped: 0, skipReasons: {}, uiClicked: false, uiAttempts: 0, hintKeys: [], paths: [] };
+        importDiag = { scanned: 0, json: 0, hinted: 0, found: 0, candidates: 0, imported: 0, skipped: 0, skipReasons: {}, uiClicked: false, uiAttempts: 0, hintKeys: [], paths: [], fetchSeen: 0, xhrSeen: 0, wsSeen: 0, perfSeen: 0, perfHinted: 0, replayed: 0, statuses: {}, frameScanned: 0 }; replayedUrls = {};
         try {
           sessionStorage.setItem('arzanro:import', JSON.stringify(
             Object.assign({}, p, { at: Date.now() })));
@@ -815,9 +984,13 @@
       if (el) el.innerHTML = statusLine();
       lastPanelHtml = waitHtml(); /* keep-alive copy stays current + delegated */
       var elapsed = Date.now() - started;
-      if (elapsed > 4000) tryOpenFavoritesUi();
-      if (!importFound.length && elapsed > 12000) tryOpenFavoritesUi();
-      if (importFound.length && elapsed > 6000 && Date.now() - lastFoundAt > 3000) return finish();
+      pollPerformance();
+      if (elapsed > 2500 && importDiag.uiAttempts < 1) tryOpenFavoritesUi();
+      if (elapsed > 6000 && importDiag.uiAttempts < 2) tryOpenFavoritesUi();
+      if (!importFound.length && elapsed > 11000 && importDiag.uiAttempts < 3) tryOpenFavoritesUi();
+      if (!importFound.length && elapsed > 17000 && importDiag.uiAttempts < 4) tryOpenFavoritesUi();
+      if (!importFound.length && elapsed > 23000 && importDiag.uiAttempts < 6) tryOpenFavoritesUi();
+      if (importFound.length && elapsed > 10000 && Date.now() - lastFoundAt > 4000) return finish();
       if (elapsed > WAIT_MS) return finish();
       setTimeout(tick, 500);
     };
@@ -880,12 +1053,13 @@
   }
   }
   hookNetwork(); /* always, at document-start, before page requests */
+  if (!IS_TOP) return; /* same-host frame: hook + postMessage only, no UI */
   dispatch();
   window.addEventListener('hashchange', function () {
     if (/#arzanro(-import|-go)?=/.test(location.hash || '')) dispatch();
   });
   setInterval(function () {
-    if (!document.body) return;
+    if (!IS_TOP || !document.body) return;
     if (lastPanelHtml && !document.getElementById('arzanro-panel')) panel(lastPanelHtml);
     else if (!lastPanelHtml) badge();
   }, 1500);
