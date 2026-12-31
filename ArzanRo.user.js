@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ArzānRo
 // @description  قیمت و مکان‌های منتخب اسنپ و تپسی را با نشست خودت در صفحه رسمی می‌خواند و به ArzānRo برمی‌گرداند؛ سفر درخواست نمی‌کند.
-// @version      1.1.0
+// @version      1.2.0
 // @match        https://app.snapp.taxi/*
 // @match        https://app.tapsi.cab/*
 // @run-at       document-start
@@ -260,6 +260,7 @@
   /* ---------- page side ---------- */
   var SERVICE = serviceForHost(location.hostname);
   if (!SERVICE) return;
+  var SCRIPT_VERSION = '۱.۲';
   var FA_NAME = SERVICE === 'snapp' ? 'اسنپ' : 'تپسی';
   var FA = '۰۱۲۳۴۵۶۷۸۹';
   function faNum(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '٬').replace(/\d/g, function (d) { return FA[d]; }); }
@@ -270,7 +271,9 @@
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fn);
     else fn();
   }
+  var lastPanelHtml = '';
   function panel(html) {
+    lastPanelHtml = html;
     var old = document.getElementById('arzanro-panel');
     if (old) old.remove();
     var d = document.createElement('div');
@@ -279,7 +282,7 @@
       'z-index:2147483647;background:#FFFDF8;color:#173A36;border:1px solid #E7E0D2;border-radius:22px;' +
       'padding:16px;font-family:system-ui,sans-serif;box-shadow:0 12px 36px rgba(0,0,0,.28);line-height:1.8';
     d.innerHTML = html;
-    document.body.appendChild(d);
+    (document.body || document.documentElement).appendChild(d);
     return d;
   }
   var BTN = 'display:block;text-align:center;text-decoration:none;background:#0B6E5D;color:#fff;' +
@@ -343,7 +346,7 @@
 
   function run(p) {
     var labels = p.labels || [];
-    panel('<b style="font-size:17px">ArzānRo</b><div>در حال پرسیدن قیمت ' + FA_NAME +
+    panel('<b style="font-size:17px">ArzānRo · اسکریپت ' + SCRIPT_VERSION + '</b><div>در حال پرسیدن قیمت ' + FA_NAME +
       (labels[0] && labels[1] ? ' برای «' + esc(labels[0]) + ' ← ' + esc(labels[1]) + '»' : '') + '…</div>');
     /* throttle: same service+route at most once per 20 s, reuse cached */
     var key = 'arzanro:q:' + SERVICE + ':' + p.route.map(function (q) {
@@ -354,7 +357,7 @@
       try { localStorage.setItem(key, JSON.stringify({ at: Date.now(), result: result })); } catch (e) {}
       var next = nextUrl(p, SERVICE, result);
       var nextLabel = SERVICE === 'snapp' ? 'ادامه با تپسی ‹' : 'بازگشت به ArzānRo ‹';
-      var body = '<b style="font-size:17px">ArzānRo · ' + FA_NAME + '</b>';
+      var body = '<b style="font-size:17px">ArzānRo · ' + FA_NAME + ' · اسکریپت ' + SCRIPT_VERSION + '</b>';
       if (result.status === 'ok') {
         body += result.options.map(function (o) {
           return '<div style="display:flex;justify-content:space-between;border-top:1px dashed #EDE6D8;padding:6px 0">' +
@@ -378,13 +381,17 @@
       d.querySelector('#arzanro-close').onclick = function () { d.remove(); };
     };
     if (cached && Date.now() - cached.at < 20000 && cached.result) done(cached.result);
-    else quote(p.route).then(done);
+    else quote(p.route).then(function (r) {
+      if (r.status === 'auth' || r.status === 'network') {
+        setTimeout(function () { quote(p.route).then(done); }, 2500);
+      } else done(r);
+    });
   }
 
   function badge() {
     if (document.getElementById('arzanro-badge')) return;
     var b = document.createElement('button');
-    b.id = 'arzanro-badge'; b.textContent = 'ArzānRo ✓';
+    b.id = 'arzanro-badge'; b.textContent = 'ArzānRo ✓ ' + SCRIPT_VERSION;
     b.style.cssText = 'position:fixed;left:12px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:2147483646;' +
       'background:#0B6E5D;color:#fff;border:none;border-radius:999px;padding:8px 16px;font-size:14px;' +
       'font-weight:700;font-family:system-ui,sans-serif;box-shadow:0 6px 18px rgba(0,0,0,.25)';
@@ -533,6 +540,9 @@
     setTimeout(tick, 500);
   }
 
+  /* SPA may strip/redirect the fragment: persist payload, watch hash,
+   * and keep panel/badge alive if the app re-renders body. */
+  function dispatch() {
   var m = /#arzanro=([A-Za-z0-9\-_]+)/.exec(location.hash || '');
   var go = /#arzanro-go=([A-Za-z0-9\-_]+)/.exec(location.hash || '');
   var imp = /#arzanro-import=([A-Za-z0-9\-_]+)/.exec(location.hash || '');
@@ -564,6 +574,7 @@
     }
   } else if (m) {
     var p = b64d(m[1]);
+    try { sessionStorage.setItem('arzanro:quote', JSON.stringify(p)); } catch (e) {}
     try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
     if (validPayload(p, SERVICE)) onReady(function () { run(p); });
     else onReady(function () {
@@ -583,6 +594,21 @@
           document.getElementById('arzanro-panel').remove(); };
     });
   } else {
-    onReady(badge);
+    var storedQuote = null;
+    try { storedQuote = JSON.parse(sessionStorage.getItem('arzanro:quote') || 'null'); } catch (e) {}
+    if (storedQuote && validPayload(storedQuote, SERVICE)) {
+      try { sessionStorage.removeItem('arzanro:quote'); } catch (e) {}
+      onReady(function () { run(storedQuote); });
+    } else onReady(badge);
   }
+  }
+  dispatch();
+  window.addEventListener('hashchange', function () {
+    if (/#arzanro(-import|-go)?=/.test(location.hash || '')) dispatch();
+  });
+  setInterval(function () {
+    if (!document.body) return;
+    if (lastPanelHtml && !document.getElementById('arzanro-panel')) panel(lastPanelHtml);
+    else if (!lastPanelHtml) badge();
+  }, 1500);
 })();

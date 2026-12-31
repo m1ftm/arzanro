@@ -396,13 +396,18 @@ body.picking #pickerGpsBtn{display:flex}
   font-weight:700;color:var(--primary)}
 #pickerGpsStatus.on{display:block}
 #pickerGpsStatus.warn{color:var(--amber)}
-#centerPin{position:fixed;left:50%;z-index:1010;display:none;flex-direction:column;
+#centerPin{position:fixed;left:50%;top:calc((100dvh - var(--picker-sheet-h,320px)) / 2);z-index:1010;display:none;flex-direction:column;
   align-items:center;pointer-events:auto;touch-action:none;cursor:grab;
-  padding:12px 16px 0;transform:translate(-50%,calc(-100% + 9px));
+  padding:18px 22px 0;min-width:96px;min-height:96px;transform:translate(-50%,calc(-100% + 9px));
   transition:transform .18s ease}
 #centerPin.dragging{cursor:grabbing;transition:none}
 #pickerHint{color:var(--muted);font-size:13px;margin:-6px 0 10px}
 body.picking #centerPin{display:flex}
+#centerCross{position:fixed;left:50%;top:calc((100dvh - var(--picker-sheet-h,320px)) / 2);transform:translate(-50%,-50%);z-index:1009;display:none;pointer-events:none;color:#2F6BFF;font-size:22px;font-weight:300;text-shadow:0 0 4px #fff}
+body.picking #centerCross{display:block}
+#zoomCtl{position:fixed;right:14px;z-index:1030;display:none;flex-direction:column;gap:8px;bottom:calc(var(--picker-sheet-h,320px) + 84px)}
+body.picking #zoomCtl{display:flex}
+#zoomCtl button{width:56px;height:56px;min-height:56px;border-radius:50%;font-size:28px;background:#fff;color:#173A36;box-shadow:0 6px 18px rgba(0,0,0,.18)}
 #centerPin .bubble{background:#2F6BFF;color:#fff;font-weight:700;font-size:14px;
   border-radius:999px;padding:5px 18px;box-shadow:0 8px 20px rgba(23,49,46,.28);
   white-space:nowrap}
@@ -605,7 +610,7 @@ body.picking #setupBox,body.picking #showSetup,body.settings-open #setupBox,body
 <div id="settings" role="dialog" aria-label="تنظیمات">
   <div class="box">
     <h2>تنظیمات</h2>
-    <div class="verline">ArzānRo — نسخه وب ۹ (مثل اندروید ۰.۸.۱)</div>
+    <div class="verline">ArzānRo — نسخه وب ۱۰ (مثل اندروید ۰.۸.۱)</div>
     <section class="favorder" aria-label="مکان‌های منتخب">
       <h3>مکان‌های منتخب</h3>
       <p class="favhint">جایشان را با دسته‌ی سمت چپ بکش یا با دکمه‌های بالا و پایین جابه‌جا کن؛ ترتیبشان در صفحه‌ی اصلی هم همین می‌شود.</p>
@@ -629,7 +634,7 @@ body.picking #setupBox,body.picking #showSetup,body.settings-open #setupBox,body
 </details>
 <div class="about">
   <b>درباره</b><br>
-  ArzānRo نسخه وب ۹ — نمونه اولیه شخصی و غیررسمی است و هیچ ارتباطی با اسنپ و تپسی ندارد.
+  ArzānRo نسخه وب ۱۰ — نمونه اولیه شخصی و غیررسمی است و هیچ ارتباطی با اسنپ و تپسی ندارد.
   مبدأ و مقصد را یک بار روی نقشه همین برنامه انتخاب می‌کنی؛ سروری در کار نیست و مکان‌ها فقط روی گوشی خودت ذخیره می‌شوند.
   مکان‌های ذخیره‌شده حسابت هم داخل صفحه رسمی خود سرویس‌ها خوانده می‌شوند و فقط روی گوشی خودت می‌مانند.
   ورود فقط داخل صفحه رسمی خود سرویس‌ها انجام می‌شود. این برنامه فقط قیمت می‌پرسد و هرگز سفر درخواست نمی‌دهد؛
@@ -645,15 +650,17 @@ body.picking #setupBox,body.picking #showSetup,body.settings-open #setupBox,body
   فقط با لینک نمی‌شود قیمت گرفت؛ سافاری به‌خاطر امنیت اجازه نمی‌دهد یک سایت قیمت را از صفحه اسنپ و تپسی بخواند. <b>یک بار</b> اپ رایگان Userscripts و اسکریپت ارزان‌رو را نصب کن؛ بعد از آن همه‌چیز فقط با همین لینک است.
   <div class="setupbtns">
     <a class="primary" href="https://apps.apple.com/tr/app/userscripts/id1463298887">۱) نصب اپ رایگان Userscripts</a>
-    <a class="primary" href="ArzanRo.user.js">۲) نصب/به‌روزرسانی اسکریپت ارزان‌رو (نسخه ۱.۱)</a>
+    <a class="primary" href="ArzanRo.user.js">۲) نصب/به‌روزرسانی اسکریپت ارزان‌رو (نسخه ۱.۲)</a>
     <a class="soft" href="guide.html">راهنمای قدم‌به‌قدم</a>
   </div>
   افزونه را در Settings ← Safari ← Extensions روشن کن و برای اسنپ و تپسی Always Allow بده. این صفحه را با «Add to Home Screen» به صفحه اصلی اضافه کن. VPN خاموش باشد.
   <button class="soft" id="setupDoneBtn" type="button">انجام شد، این بخش را پنهان کن</button>
 </section>
 <button id="showSetup" type="button">نمایش راه‌اندازی آیفون</button>
-<div class="credit" id="homeCredit">نسخه وب ۹ · By : M1FTM</div>
+<div class="credit" id="homeCredit">نسخه وب ۱۰ · By : M1FTM</div>
 
+<div id="centerCross" aria-hidden="true">+</div>
+<div id="zoomCtl"><button id="zoomIn" aria-label="بزرگ‌نمایی">+</button><button id="zoomOut" aria-label="کوچک‌نمایی">−</button></div>
 <div id="centerPin" aria-hidden="true">
   <div class="bubble" id="centerBubble">اینجا هستید</div>
   <div class="stem"></div><div class="dotpin"></div>
@@ -667,7 +674,7 @@ body.picking #setupBox,body.picking #showSetup,body.settings-open #setupBox,body
 <section id="pickerSheet" aria-label="انتخاب مکان روی نقشه">
   <div class="grab"></div>
   <h2 id="pickerTitle">کجا هستید؟</h2>
-  <div id="pickerHint">روی نقشه بزن یا پین آبی را بکش تا نقطه دقیق مشخص شود.</div>
+  <div id="pickerHint">روی نقطه دقیق بزن، نقشه را زیر پین حرکت بده، یا پین را بکش؛ با + بزرگ‌نمایی کن.</div>
   <div id="pickerGpsStatus" role="status"></div>
   <button class="pickeraddr" id="pickerAddrBtn" aria-label="جستجوی آدرس">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20.5 20.5 16.7 16.7"/></svg>
@@ -723,6 +730,6 @@ body.picking #setupBox,body.picking #showSetup,body.settings-open #setupBox,body
 <script src="tapsi-style.js"></script>
 <script src="maplibre/maplibre-gl.js"></script>
 <script src="glyphs.js"></script>
-<script src="app.js?v=9"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>

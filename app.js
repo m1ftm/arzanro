@@ -234,17 +234,19 @@
 
   /* ---------- full-screen picker (Android parity) ---------- */
   /* Picker/search/GPS/stars NEVER require login */
-  var picking = null, candidate = null, candidateLabel = '', pinDragging = false, revTimer = 0;
+  var picking = null, candidate = null, candidateLabel = '', pinDragging = false, revTimer = 0, revPending = false;
+  function setConfirmEnabled() { var b=$('pickerConfirm'); if(b){ b.disabled = revPending; b.textContent = revPending ? 'در حال پیدا کردن آدرس…' : (picking==='origin'?'تأیید مبدأ':'تأیید مقصد'); } }
   function flyCandidate(pt, name) {
     candidate = { lat: +pt.lat, lng: +pt.lng }; candidateLabel = name || '';
+    revPending = !name; setConfirmEnabled();
     $('pickerAddr').textContent = name || 'در حال جستجو…';
     $('pickerAddr').classList.toggle('wait', !name);
-    if (map) map.flyTo({ center: [candidate.lng, candidate.lat], zoom: Math.max(map.getZoom(), 15), duration: 600 });
+    if (map) map.flyTo({ center: [candidate.lng, candidate.lat], zoom: Math.max(map.getZoom(), 16.5), duration: 600 });
     if (!name) scheduleReverse();
   }
   function updateCandidateFromCenter() {
     if (!map) return; var c = map.getCenter();
-    candidate = { lat: c.lat, lng: c.lng }; candidateLabel = '';
+    candidate = { lat: c.lat, lng: c.lng }; candidateLabel = ''; revPending = true; setConfirmEnabled();
     $('pickerAddr').textContent = 'در حال جستجو…'; $('pickerAddr').classList.add('wait');
   }
   function scheduleReverse() {
@@ -253,9 +255,9 @@
       if (!candidate) return; var pt = candidate;
       fetch(C.nominatimReverseUrl(pt)).then(function (r) { return r.json(); }).then(function (j) {
         if (!candidate || C.distanceM(candidate, pt) >= 30) return;
-        candidateLabel = C.parseNominatimReverse(j) || 'نقطه روی نقشه';
+        candidateLabel = C.parseNominatimReverse(j) || 'نقطه روی نقشه'; revPending = false; setConfirmEnabled();
         $('pickerAddr').textContent = candidateLabel; $('pickerAddr').classList.remove('wait');
-      }).catch(function () { $('pickerAddr').textContent = 'نقطه روی نقشه'; $('pickerAddr').classList.remove('wait'); });
+      }).catch(function () { candidateLabel='نقطه روی نقشه'; revPending=false; setConfirmEnabled(); $('pickerAddr').textContent = 'نقطه روی نقشه'; $('pickerAddr').classList.remove('wait'); });
     }, 600);
   }
   function renderPickerPlaces() {
@@ -284,6 +286,7 @@
     setTimeout(function () {
       if (map) map.resize();
       var sh = $('pickerSheet'); document.documentElement.style.setProperty('--picker-sheet-h', sh.offsetHeight + 'px');
+      if (map) map.setPadding({ top: 0, bottom: sh.offsetHeight, left: 0, right: 0 });
       var existing = pick[which] || pick.origin || pick.destination;
       if (existing) flyCandidate(existing, label(which) || '');
       else if (map) { updateCandidateFromCenter(); scheduleReverse(); }
@@ -292,16 +295,19 @@
   }
   function closePicker() {
     picking = null; document.body.classList.remove('picking'); setHomeHidden(false);
+    if (map) map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
     setTimeout(function () { if (map) { map.resize(); syncMarkers(); } }, 60);
   }
   $('pickerConfirm').onclick = function () {
-    if (!picking || !candidate) return;
+    if (!picking || !candidate || revPending) return;
     var which = picking;
     setPoint(which, candidate, candidateLabel || 'نقطه روی نقشه');
     if (which === 'origin' && !pick.destination) openPicker('destination');
     else closePicker();
   };
   $('pickerClose').onclick = closePicker;
+  $('zoomIn').onclick = function () { if (map) map.zoomIn(); };
+  $('zoomOut').onclick = function () { if (map) map.zoomOut(); };
   $('pickerAddrBtn').onclick = function () {
     var s = $('pickerSearch');
     s.style.display = s.style.display === 'block' ? 'none' : 'block';
@@ -362,13 +368,13 @@
     pin.addEventListener('pointermove', function (e) {
       if (!pinDragging || !map) return;
       var rect = map.getContainer().getBoundingClientRect();
-      var ll = map.unproject([e.clientX - rect.left, e.clientY - rect.top]);
+      var ll = map.unproject([e.clientX - rect.left, e.clientY - 72 - rect.top]);
       candidate = { lat: ll.lat, lng: ll.lng }; candidateLabel = '';
       $('pickerAddr').textContent = 'در حال جستجو…';
-      pin.style.left = e.clientX + 'px'; pin.style.top = e.clientY + 'px';
+      pin.style.left = e.clientX + 'px'; pin.style.top = (e.clientY - 72) + 'px';
     });
     function endDrag() { if (!pinDragging) return; pinDragging = false; pin.classList.remove('dragging', 'lifted');
-      pin.style.left = '50%'; pin.style.top = ''; if (candidate) flyCandidate(candidate); }
+      pin.style.left = '50%'; pin.style.top = 'calc((100dvh - var(--picker-sheet-h,320px)) / 2)'; if (candidate) flyCandidate(candidate); }
     pin.addEventListener('pointerup', endDrag); pin.addEventListener('pointercancel', endDrag);
   })();
 
@@ -640,11 +646,11 @@
     var hadController = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.addEventListener('controllerchange', function () {
       if (!hadController) return;
-      try { if (sessionStorage.getItem('arzanro:swReloaded') === '9') return;
-        sessionStorage.setItem('arzanro:swReloaded', '9'); } catch (e) {}
+      try { if (sessionStorage.getItem('arzanro:swReloaded') === '10') return;
+        sessionStorage.setItem('arzanro:swReloaded', '10'); } catch (e) {}
       location.reload();
     });
-    navigator.serviceWorker.register('sw.js?v=9', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('sw.js?v=10', { updateViaCache: 'none' })
       .then(function (reg) { return reg.update(); }).catch(function () {});
   }
 })();
