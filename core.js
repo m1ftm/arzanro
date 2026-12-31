@@ -662,40 +662,71 @@
     return GENERIC_PLACE_NAMES.indexOf(canonicalPlaceName(s)) >= 0;
   }
   /* Generic city/province entries (شهر تهران، کرج، استان البرز…) are
-   * service-area options, not the user's saved places. They slipped in
-   * when address shapes widened. A bare city name is generic only when
-   * its address adds nothing beyond city/province/country; a real
-   * favorite named after a city with a detailed address survives, and
-   * manual stars are never filtered. */
+   * service-area options, not the user's saved places. v22: a name made
+   * only of city/province/generic words is generic whatever address the
+   * service attached (district/region text included); a bare city name
+   * survives only with a street-level address (خیابان/کوچه/میدان/پلاک…).
+   * Home/work/custom labels and manual stars are never filtered. */
   var GENERIC_CITY_NAMES = ['تهران','کرج','مشهد','اصفهان','شیراز','تبریز','قم',
     'اهواز','کرمانشاه','ارومیه','رشت','زاهدان','همدان','کرمان','یزد','اردبیل',
     'بندرعباس','اراک','زنجان','سنندج','قزوین','خرمآباد','گرگان','ساری','بابل',
     'بابلسر','آمل','قائمشهر','اسلامشهر','شهریار','قدس','ملارد','ورامین','پیشوا',
-    'دماوند','پردیس','بومهن','رودهن','لواسان','شمیران','البرز','خراسانرضوی',
-    'خراسانشمالی','خراسانجنوبی','آذربایجانشرقی','آذربایجانغربی','خوزستان','فارس',
-    'گیلان','مازندران','گلستان','سمنان','مرکزی','لرستان','ایلام','کهگیلویهوبویراحمد',
-    'چهارمحالوبختیاری','سیستانوبلوچستان','هرمزگان','بوشهر','کردستان','tehran',
-    'karaj','mashhad','isfahan','shiraz','tabriz','qom','ahvaz','kermanshah',
+    'دماوند','پردیس','بومهن','رودهن','لواسان','شمیران','شهرری','ری','تجریش',
+    'نیشابور','سبزوار','کاشان','دزفول','آبادان','خرمشهر','بروجرد','ملایر','مراغه',
+    'بجنورد','بیرجند','ایلام','یاسوج','شهرکرد','بوشهر','بندرلنگه','قشم','کیش',
+    'سمنان','شاهرود','دامغان','گنبدکاووس','علیآباد','کردکوی','بندرگز','رامسر',
+    'تنکابن','چالوس','نوشهر','نور','محمودآباد','فریدونکنار','بهشهر','نکا','جویبار',
+    'لاهیجان','لنگرود','رودسر','آستارا','تالش','انزلی','بندرانزلی','فومن','صومعهسرا',
+    'خوی','مهاباد','بوکان','سقز','مریوان','بانه','پیرانشهر','نقده','میاندوآب',
+    'مرند','اهر','میانه','بناب','سراب','هشترود','کلیبر','جلفا','شبستر',
+    'البرز','خراسانرضوی','خراسانشمالی','خراسانجنوبی','آذربایجانشرقی','آذربایجانغربی',
+    'خوزستان','فارس','گیلان','مازندران','گلستان','مرکزی','لرستان','کهگیلویهوبویراحمد',
+    'چهارمحالوبختیاری','سیستانوبلوچستان','هرمزگان','کردستان','tehran','karaj',
+    'mashhad','isfahan','esfahan','shiraz','tabriz','qom','ahvaz','kermanshah',
     'urmia','rasht','zahedan','hamadan','kerman','yazd','ardabil','bandarabbas',
-    'arak','zanjan','sanandaj','qazvin','gorgan','sari','babol','alborz'];
+    'arak','zanjan','sanandaj','qazvin','gorgan','sari','babol','alborz','iran'];
+  var GENERIC_WORDS = ['شهر','استان','شهرستان','بخش','منطقه','ناحیه','محدوده',
+    'ایران','بزرگ','مرکزی','حومه','اطراف','city','province','region','state',
+    'county','district','area','greater','metro'];
+  var STREET_MARKERS = ['خیابان','کوچه','بلوار','میدان','پلاک','جاده','بزرگراه',
+    'اتوبان','چهارراه','سه راه','بن بست','بن‌بست','گذر','پیروزی','ولیعصر'];
   function genericCityCanon(s) {
-    return canonicalPlaceName(s).replace(/[،,.\-]/g, '');
+    return canonicalPlaceName(s).replace(/[،,.\-–—\/\\|()«»"':;]/g, '');
+  }
+  function stripGenericWords(c) {
+    var rest = c, changed = true;
+    var words = GENERIC_CITY_NAMES.concat(GENERIC_WORDS)
+      .slice().sort(function (a, b) { return b.length - a.length; });
+    while (changed && rest) {
+      changed = false;
+      for (var i = 0; i < words.length; i++) {
+        if (rest.indexOf(words[i]) === 0) { rest = rest.slice(words[i].length); changed = true; break; }
+        if (rest.length > words[i].length &&
+            rest.slice(rest.length - words[i].length) === words[i]) {
+          rest = rest.slice(0, rest.length - words[i].length); changed = true; break;
+        }
+      }
+    }
+    return rest;
+  }
+  function hasStreetDetail(address) {
+    var a = String(address || '');
+    return STREET_MARKERS.some(function (m) { return a.indexOf(m) >= 0; });
   }
   function isGenericCityPlace(name, address) {
     var c = genericCityCanon(name);
     if (!c || c === 'home' || c === 'work') return false;
-    var prefixed = /^(شهر|استان|شهرستان)(.+)$/.exec(c);
-    if (prefixed && GENERIC_CITY_NAMES.indexOf(prefixed[2]) >= 0) return true;
-    if (GENERIC_CITY_NAMES.indexOf(c) < 0) return false;
-    var rest = genericCityCanon(address);
-    GENERIC_CITY_NAMES.concat(['ایران','iran','شهر','استان','شهرستان'])
-      .forEach(function (w) { rest = rest.split(w).join(''); });
-    return !rest;
+    if (stripGenericWords(c)) return false; /* real name beyond city words */
+    /* Name is only city/province/generic words. Keep only when the
+     * address is street-level AND the name is a single bare city. */
+    var bare = GENERIC_CITY_NAMES.indexOf(c) >= 0;
+    return !(bare && hasStreetDetail(address));
   }
   function isGenericRegionNode(node) {
-    var t = String((node && (node.type || node.category || node.kind)) || '')
+    var t = String((node && (node.type || node.category || node.kind || node.level)) || '')
       .toLowerCase().replace(/[^a-z]/g, '');
-    return ['city','region','province','state','county','districtcity']
+    return ['city','region','province','state','county','district','districtcity',
+      'municipality','town','village','area','zone','servicearea']
       .indexOf(t) >= 0;
   }
   function cleanPlaceName(s, allowJunk) {

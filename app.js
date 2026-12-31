@@ -67,6 +67,25 @@
     });
     return out.slice(0, 60);
   }
+  /* Individual deletion tombstones: a deleted place must not resurrect
+   * from backup/legacy/IDB stores or a re-pasted transfer link. */
+  function placeSig(pl) {
+    return C.canonicalPlaceName(pl && pl.name) + '|' +
+      (+(pl && pl.lat)).toFixed(4) + ',' + (+(pl && pl.lng)).toFixed(4);
+  }
+  function filterDeleted(list, tombs) {
+    var set = {};
+    (tombs || []).forEach(function (t) { set[t] = 1; });
+    return (Array.isArray(list) ? list : []).filter(function (pl) {
+      return pl && !set[placeSig(pl)];
+    });
+  }
+  function deleteOnePlace(list, idx) {
+    var a = (Array.isArray(list) ? list : []).slice();
+    if (idx < 0 || idx >= a.length) return { list: a, removed: null, tomb: null };
+    var removed = a.splice(idx, 1)[0];
+    return { list: a, removed: removed, tomb: placeSig(removed) };
+  }
   /* Clear imported (account) places, keeping manual stars; all=true
    * clears everything. Merged manual+imported keeps only its manual side. */
   function clearImportedPlaces(list, all) {
@@ -99,7 +118,8 @@
   if (typeof module === 'object' && module.exports) {
     module.exports = { b64e: b64e, b64d: b64d, validResult: validResult, validStoredResult: validStoredResult, validPlacesResult: validPlacesResult, faNum: faNum, unionPlaces: unionPlaces, blockEmptySave: blockEmptySave, validTransfer: validTransfer,
       validImportedPlace: validImportedPlace, validTransferPlace: validTransferPlace,
-      clearImportedPlaces: clearImportedPlaces };
+      clearImportedPlaces: clearImportedPlaces, placeSig: placeSig,
+      filterDeleted: filterDeleted, deleteOnePlace: deleteOnePlace };
     return;
   }
 
@@ -137,6 +157,7 @@
    * Route reset NEVER touches places. */
   var PLACES_KEY = 'arzanro:places';
   var PLACES_BACKUP_KEY = 'arzanro:places:backup:v2';
+  var PLACES_DELETED_KEY = 'arzanro:places:deleted:v1';
   var PLACES_LEGACY_KEYS = ['arzanro:importedPlaces', 'arzanro:savedPlaces', 'arzanro:favorites'];
   function parsePlacesRaw(raw) {
     try {
@@ -152,10 +173,17 @@
     catch (e) { return false; }
   }
   function entryModeFa() { return isStandalone() ? 'اپ صفحه اصلی' : 'تب سافاری'; }
+  function deletedTombs() {
+    try { var a = JSON.parse(store(PLACES_DELETED_KEY) || '[]');
+      return Array.isArray(a) ? a.filter(function (t) { return typeof t === 'string'; }) : [];
+    } catch (e) { return []; }
+  }
+  function saveTombs(tombs) { store(PLACES_DELETED_KEY, JSON.stringify((tombs || []).slice(-200))); }
   function readAllPlaces() {
-    return unionPlaces([parsePlacesRaw(store(PLACES_KEY)),
+    return filterDeleted(unionPlaces([parsePlacesRaw(store(PLACES_KEY)),
       parsePlacesRaw(store(PLACES_BACKUP_KEY))]
-      .concat(PLACES_LEGACY_KEYS.map(function (k) { return parsePlacesRaw(store(k)); })));
+      .concat(PLACES_LEGACY_KEYS.map(function (k) { return parsePlacesRaw(store(k)); }))),
+      deletedTombs());
   }
   function places() {
     var all = readAllPlaces();
@@ -175,7 +203,7 @@
           if (mode === 'get') {
             var g = os.get(PLACES_KEY);
             g.onsuccess = function () {
-              var merged = unionPlaces([readAllPlaces(), parsePlacesRaw(g.result)]);
+              var merged = filterDeleted(unionPlaces([readAllPlaces(), parsePlacesRaw(g.result)]), deletedTombs());
               if (merged.length && merged.length !== readAllPlaces().length) {
                 savePlaces(merged); renderPlaces();
               } else if (readAllPlaces().length) {
@@ -209,6 +237,33 @@
     var ok = parsePlacesRaw(store(PLACES_KEY)).length === list.length;
     if (!ok && list.length) toast('ذخیره مکان‌ها روی این گوشی تأیید نشد؛ از همان آیکن صفحه اصلی باز کن و دوباره بیار.');
     return ok;
+  }
+  var lastDeleted = null;
+  function deletePlaceAt(idx) {
+    var cur = places();
+    var r = deleteOnePlace(cur, idx);
+    if (!r.removed) return;
+    if (!confirm('«' + r.removed.name + '» حذف شود؟')) return;
+    var tombs = deletedTombs();
+    if (tombs.indexOf(r.tomb) < 0) tombs.push(r.tomb);
+    saveTombs(tombs);
+    lastDeleted = { place: r.removed, idx: idx, tomb: r.tomb };
+    savePlaces(r.list, { allowEmpty: true });
+    var json = JSON.stringify(r.list.slice(0, 60));
+    PLACES_LEGACY_KEYS.forEach(function (k) { store(k, json); });
+    renderPlaces(); renderSettingsPlaces();
+    toast('«' + r.removed.name + '» حذف شد. برای برگرداندن، در تنظیمات «برگرداندن حذف» را بزن.');
+    var ub = $('undoDeleteBtn'); if (ub) ub.style.display = '';
+  }
+  function undoDelete() {
+    if (!lastDeleted) return;
+    saveTombs(deletedTombs().filter(function (t) { return t !== lastDeleted.tomb; }));
+    var a = places();
+    a.splice(Math.min(lastDeleted.idx, a.length), 0, lastDeleted.place);
+    lastDeleted = null;
+    savePlaces(a); renderPlaces(); renderSettingsPlaces();
+    var ub = $('undoDeleteBtn'); if (ub) ub.style.display = 'none';
+    toast('مکان برگشت ✓');
   }
   function clearPlaces(all) {
     var before = places();
@@ -259,7 +314,7 @@
     var r = b64d(m ? m[1] : compact);
     if (!validTransfer(r)) { toast('لینک انتقال معتبر نیست یا قدیمی شده؛ دوباره کپی کن.'); return false; }
     var accepted = r.places.filter(validTransferPlace);
-    var merged = unionPlaces([places(), parsePlacesRaw(accepted)]);
+    var merged = filterDeleted(unionPlaces([places(), parsePlacesRaw(accepted)]), deletedTombs());
     savePlaces(merged);
     renderPlaces();
     toast(C.faDigits(accepted.length) + ' مکان از لینک آمد؛ جمعاً ' + C.faDigits(merged.length) +
@@ -294,7 +349,7 @@
       var press;
       b.addEventListener('pointerdown', function () { press = setTimeout(function () {
         var p = list[+b.getAttribute('data-imported')];
-        if (confirm('«' + p.name + '» حذف شود؟')) { var a = places(); a.splice(+b.getAttribute('data-imported'), 1); savePlaces(a, { allowEmpty: true }); renderPlaces(); renderSettingsPlaces(); }
+        deletePlaceAt(+b.getAttribute('data-imported'));
       }, 650); });
       ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (ev) { b.addEventListener(ev, function () { clearTimeout(press); }); });
     });
@@ -322,11 +377,15 @@
         '<span class="favname">' + esc(p.name) + '</span>' +
         '<button class="favbtn" data-move="-1" data-idx="' + i + '" aria-label="بالا"' + (i === 0 ? ' disabled' : '') + '><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 14.5 12 8l6.5 6.5"/></svg></button>' +
         '<button class="favbtn" data-move="1" data-idx="' + i + '" aria-label="پایین"' + (i === list.length - 1 ? ' disabled' : '') + '><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 9.5 12 16l6.5-6.5"/></svg></button>' +
+        '<button class="favbtn favdel" data-del="' + i + '" aria-label="حذف ' + esc(p.name) + '" title="حذف">×</button>' +
         '<button class="draghandle" data-drag="' + i + '" aria-label="کشیدن برای جابه‌جایی"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.7"/><circle cx="15" cy="6" r="1.7"/><circle cx="9" cy="12" r="1.7"/><circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="18" r="1.7"/><circle cx="15" cy="18" r="1.7"/></svg></button></div>';
     }).join('');
     box.querySelectorAll('[data-move]').forEach(function (b) {
       b.onclick = function () { var a = places(), i = +b.getAttribute('data-idx'), j = i + (+b.getAttribute('data-move'));
         if (j < 0 || j >= a.length) return; var t = a[i]; a[i] = a[j]; a[j] = t; savePlaces(a); renderPlaces(); };
+    });
+    box.querySelectorAll('[data-del]').forEach(function (b) {
+      b.onclick = function () { deletePlaceAt(+b.getAttribute('data-del')); };
     });
     box.querySelectorAll('[data-drag]').forEach(function (h) {
       h.addEventListener('pointerdown', function (e) {
@@ -942,7 +1001,7 @@
         (diag[id].skipReasons.provenance || 0) + provenanceSkipped;
       var line;
       if (s.status === 'ok' && acceptedPlaces.length) {
-        savePlaces(C.mergeImportedPlaces(places(), acceptedPlaces, id));
+        savePlaces(filterDeleted(C.mergeImportedPlaces(places(), acceptedPlaces, id), deletedTombs()));
         store('arzanro:loggedIn:' + id, '1');
         line = C.faDigits(acceptedPlaces.length) + ' مکان از ' + SVC[id].fa + ' آمد و ذخیره شد' +
           ' (نامزد ' + C.faDigits(diag[id].candidates) +
@@ -1027,7 +1086,7 @@
   }
   function diagText() {
     var imp = null; try { imp = JSON.parse(store('arzanro:lastImportResult') || 'null'); } catch (e) {}
-    return ['ArzānRo نسخه وب ۲۱ (مثل اندروید ۰.۸.۲)',
+    return ['ArzānRo نسخه وب ۲۲ (مثل اندروید ۰.۸.۲)',
       'اسنپ: ' + (isIn('snapp') ? 'وارد شده‌ای (نشانه محلی)' : 'وارد نشده‌ای') +
       ' | تپسی: ' + (isIn('tapsi') ? 'وارد شده‌ای (نشانه محلی)' : 'وارد نشده‌ای'),
       'مکان‌های ذخیره‌شده: ' + C.faDigits(places().length) + ' روی «' + entryModeFa() + '»' +
@@ -1060,6 +1119,7 @@
   if ($('transferApplyBtn')) $('transferApplyBtn').onclick = function () {
     if (applyTransfer($('transferInput').value)) $('transferInput').value = '';
   };
+  if ($('undoDeleteBtn')) $('undoDeleteBtn').onclick = undoDelete;
   if ($('clearImportedBtn')) $('clearImportedBtn').onclick = function () { clearPlaces(false); };
   if ($('clearAllPlacesBtn')) $('clearAllPlacesBtn').onclick = function () { clearPlaces(true); };
   function applySetup() {
@@ -1107,7 +1167,7 @@
         sessionStorage.setItem('arzanro:swReloaded', '21'); } catch (e) {}
       location.reload();
     });
-    navigator.serviceWorker.register('sw.js?v=21', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('sw.js?v=22', { updateViaCache: 'none' })
       .then(function (reg) { return reg.update(); }).catch(function () {});
   }
 })();
