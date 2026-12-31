@@ -59,6 +59,16 @@ h1{margin:0;font-size:28px;letter-spacing:.2px}.tag{color:#5C7370;font-size:14px
 .go{display:block;text-align:center;text-decoration:none;background:#EAF4F1;color:#0B6E5D;border-radius:16px;
  padding:14px;font-weight:700;font-size:17px;margin-top:12px}
 .go.primary{background:#0B6E5D;color:#fff}
+.loginrow{display:flex;gap:10px;margin-top:12px}
+.loginrow a{flex:1;text-align:center;text-decoration:none;color:#fff;border-radius:18px;padding:16px 8px;font-weight:700;font-size:18px;box-shadow:0 8px 20px rgba(23,58,54,.12)}
+.loginrow a.snapp{background:#0B7A55}.loginrow a.tapsi{background:#E86A17}
+.loginnote{font-size:13px;color:#5C7370;margin-top:8px;text-align:center}
+.setupbtns{display:flex;flex-direction:column;gap:9px;margin:12px 0}
+.setupbtns a,.setupbtns button{display:block;text-align:center;text-decoration:none;border-radius:16px;padding:14px;font:inherit;font-weight:700;font-size:16px}
+.setupbtns a.primary{background:#0B6E5D;color:#fff}
+.setupbtns a.soft{background:#EAF4F1;color:#0B6E5D}
+.setupbtns button{background:#fff;color:#405B57;border:1.5px solid #E7E0D2;cursor:pointer}
+#showSetup{display:none;margin:14px auto 0;background:none;border:none;color:#5C7370;font:inherit;font-size:14px;text-decoration:underline;cursor:pointer}
 .setup{margin-top:16px;font-size:14.5px;line-height:1.9;color:#405B57}
 .setup a{color:#0B6E5D;font-weight:700}
 .credit{text-align:center;color:#A7B8B4;font-size:12px;margin-top:18px}
@@ -74,6 +84,11 @@ h1{margin:0;font-size:28px;letter-spacing:.2px}.tag{color:#5C7370;font-size:14px
   <div class="tag">هر دو قیمت را ببین و انتخاب کن.</div></div>
 </header>
 
+<div class="loginrow">
+  <a class="snapp" href="https://app.snapp.taxi/">ورود به اسنپ</a>
+  <a class="tapsi" href="https://app.tapsi.cab/">ورود به تپسی</a>
+</div>
+<div class="loginnote">ورود فقط در صفحه رسمی خود اسنپ و تپسی انجام می‌شود؛ پنل سبز ArzānRo همان‌جا می‌آید.</div>
 <div style="position:relative"><div id="map"></div><button id="gpsBtn" aria-label="موقعیت من">◎</button></div>
 <div class="attrib">© OpenStreetMap · نقشه تپسی</div>
 
@@ -92,17 +107,21 @@ h1{margin:0;font-size:28px;letter-spacing:.2px}.tag{color:#5C7370;font-size:14px
 <div id="verdict"></div>
 <div id="cards"></div>
 
-<div class="sheet setup">
-  <b>راه‌اندازی آیفون</b><br>
-  ۱) اپ رایگان <b>Userscripts</b> را نصب و افزونه‌اش را در سافاری فعال کن.<br>
-  ۲) فایل اسکریپت ارزان‌رو را در پوشه Userscripts بگذار (راهنمای کامل همراه فایل‌هاست).<br>
-  ۳) این صفحه را با «Add to Home Screen» به صفحه اصلی اضافه کن.<br>
-  ۴) در صفحه‌های رسمی وارد شو:
-  <a href="https://app.snapp.taxi/">ورود اسنپ</a> ·
-  <a href="https://app.tapsi.cab/">ورود تپسی</a><br>
+<div class="sheet setup" id="setupBox">
+  <b>راه‌اندازی یک‌باره آیفون</b><br>
+  صادقانه: فقط با لینک نمی‌شود قیمت گرفت؛ مرورگر سافاری به‌خاطر امنیت اجازه نمی‌دهد یک سایت، قیمت را از صفحه اسنپ و تپسی بخواند. برای همین <b>یک بار</b> اپ رایگان Userscripts و اسکریپت ارزان‌رو لازم است. بعد از آن همه‌چیز فقط با همین لینک است و دیگر کاری لازم نیست.
+  <div class="setupbtns">
+    <a class="primary" href="https://apps.apple.com/tr/app/userscripts/id1463298887">۱) نصب اپ رایگان Userscripts</a>
+    <a class="primary" href="ArzanRo.user.js">۲) نصب اسکریپت ارزان‌رو</a>
+    <a class="soft" href="guide.html">راهنمای قدم‌به‌قدم</a>
+    <button id="setupDoneBtn" type="button">انجام شد، این بخش را پنهان کن</button>
+  </div>
+  در قدم ۲، بعد از باز شدن فایل اسکریپت در سافاری، روی آیکن افزونه Userscripts بزن و نصب را تأیید کن. افزونه را هم در Settings ← Safari ← Extensions روشن کن.<br>
+  این صفحه را با «Add to Home Screen» به صفحه اصلی اضافه کن تا مثل اپ باز شود.<br>
   VPN خاموش باشد. رمز و کد ورود فقط در صفحه رسمی خود سرویس وارد می‌شود و هیچ سروری آن‌ها را نمی‌گیرد.
   <div class="muted">نمونه اولیه شخصی و غیررسمی؛ ارتباطی با اسنپ و تپسی ندارد.</div>
 </div>
+<button id="showSetup" type="button">نمایش راه‌اندازی آیفون</button>
 <div class="credit">By : M1FTM</div>
 <div id="toast"></div>
 

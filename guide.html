@@ -9,7 +9,11 @@ h1{font-size:26px}h2{font-size:19px;margin-top:28px;color:#0B6E5D}
 .card{background:#fff;border:1px solid #EDE6D8;border-radius:20px;padding:16px 20px;margin:14px 0}
 .warn{background:#FFF6E0;border-color:#F0DFB2}
 ol{padding-right:22px}code{direction:ltr;unicode-bidi:embed;background:#F2EFE8;border-radius:6px;padding:1px 7px}
-a{color:#0B6E5D;font-weight:700}.credit{text-align:center;color:#A7B8B4;font-size:12px;margin-top:30px}
+a{color:#0B6E5D;font-weight:700}
+.loginrow{display:flex;gap:10px;margin:14px 0}
+.loginrow a{flex:1;text-align:center;text-decoration:none;color:#fff;border-radius:18px;padding:16px 8px;font-weight:700;font-size:18px}
+.loginrow a.snapp{background:#0B7A55}.loginrow a.tapsi{background:#E86A17}
+.bigbtn{display:block;text-align:center;text-decoration:none;background:#0B6E5D;color:#fff;border-radius:16px;padding:15px;font-weight:700;font-size:17px;margin:10px 0}.credit{text-align:center;color:#A7B8B4;font-size:12px;margin-top:30px}
 </style></head><body>
 <h1>ArzānRo روی آیفون</h1><p style="background:#E4F3E9;border:1px solid #9FD3B4;border-radius:14px;padding:12px 16px">لینک ارزان‌رو: <a href="https://m1ftm.github.io/arzanro/" dir="ltr">https://m1ftm.github.io/arzanro/</a><br>فایل اسکریپت: <a href="https://m1ftm.github.io/arzanro/ArzanRo.user.js" dir="ltr">https://m1ftm.github.io/arzanro/ArzanRo.user.js</a></p>
 <p>هر دو قیمت را ببین و انتخاب کن. مبدأ و مقصد را یک بار در ArzānRo انتخاب می‌کنی؛
@@ -17,18 +21,20 @@ a{color:#0B6E5D;font-weight:700}.credit{text-align:center;color:#A7B8B4;font-siz
 ارزان‌رو سفر درخواست نمی‌کند و رمز یا کد ورودت را هیچ سروری نمی‌گیرد.</p>
 
 <div class="card warn"><b>قبل از شروع:</b> VPN را خاموش کن. آیفون باید iOS 15.1 یا بالاتر باشد.</div>
+<p><b>صادقانه:</b> فقط با لینک نمی‌شود قیمت گرفت؛ سافاری به‌خاطر امنیت اجازه نمی‌دهد یک سایت قیمت را از صفحه اسنپ و تپسی بخواند. نصب Userscripts و اسکریپت ارزان‌رو <b>فقط یک بار</b> لازم است؛ بعد از آن همه‌چیز فقط با لینک ارزان‌رو است.</p>
+<div class="loginrow"><a class="snapp" href="https://app.snapp.taxi/">ورود به اسنپ</a><a class="tapsi" href="https://app.tapsi.cab/">ورود به تپسی</a></div>
 
 <h2>۱) اپ Userscripts را نصب کن</h2>
 <div class="card"><ol>
-<li>از اپ‌استور اپ رایگان <b>Userscripts</b> را نصب کن.</li>
+<li>اپ رایگان <b>Userscripts</b> را نصب کن:<a class="bigbtn" href="https://apps.apple.com/tr/app/userscripts/id1463298887">نصب Userscripts از اپ‌استور</a></li>
 <li>اپ را باز کن و پوشه‌ی اسکریپت‌ها را انتخاب کن (پیشنهاد خودش را قبول کن).</li>
 <li>در <b>Settings ← Safari ← Extensions ← Userscripts</b> افزونه را روشن کن و اجازه‌ی دسترسی به وب‌سایت‌ها را بده.</li>
 </ol></div>
 
 <h2>۲) اسکریپت ارزان‌رو را اضافه کن</h2>
 <div class="card"><ol>
-<li>فایل <code>ArzanRo.user.js</code> را که برایت فرستاده شده در اپ <b>Files</b> ذخیره کن.</li>
-<li>آن را به همان پوشه‌ای منتقل کن که در قدم ۱ برای Userscripts انتخاب کردی.</li>
+<li>این دکمه را بزن تا فایل اسکریپت در سافاری باز شود:<a class="bigbtn" href="https://m1ftm.github.io/arzanro/ArzanRo.user.js">نصب اسکریپت ارزان‌رو</a></li>
+<li>روی آیکن افزونه <b>Userscripts</b> در سافاری بزن و نصب اسکریپت را تأیید کن. (اگر پیشنهاد نصب نیامد، فایل را در اپ <b>Files</b> ذخیره و به پوشه Userscripts منتقل کن.)</li>
 <li>سافاری را باز کن و به <a href="https://app.snapp.taxi/">app.snapp.taxi</a> برو؛
 دکمه‌ی سبز «ArzānRo ✓» پایین صفحه یعنی اسکریپت فعال است. در
 <a href="https://app.tapsi.cab/">app.tapsi.cab</a> هم همین را بررسی کن.</li>
@@ -41,10 +47,9 @@ a{color:#0B6E5D;font-weight:700}.credit{text-align:center;color:#A7B8B4;font-siz
 </ol></div>
 
 <h2>۴) در صفحه‌های رسمی وارد شو</h2>
-<div class="card">ورود فقط در صفحه رسمی خود سرویس انجام می‌شود:
-<a href="https://app.snapp.taxi/">ورود اسنپ</a> ·
-<a href="https://app.tapsi.cab/">ورود تپسی</a>.
-کد پیامکی را فقط همان‌جا وارد کن.</div>
+<div class="card">ورود فقط در صفحه رسمی خود سرویس انجام می‌شود؛ کد پیامکی را فقط همان‌جا وارد کن.
+<div class="loginrow"><a class="snapp" href="https://app.snapp.taxi/">ورود به اسنپ</a><a class="tapsi" href="https://app.tapsi.cab/">ورود به تپسی</a></div>
+دکمه‌های ورود روی صفحه اصلی ارزان‌رو هم هستند.</div>
 
 <h2>۵) مقایسه کن</h2>
 <div class="card"><ol>

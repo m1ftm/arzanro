@@ -257,6 +257,27 @@
           tapsi: { status: 'ok', options: [{ name: 'عادی', priceToman: 76800, etaMin: 25, standard: true }, { name: 'عجله ندارم', priceToman: 69500 }] } } });
     }, 600);
   }
+
+  /* setup box: remember done locally */
+  (function () {
+    var box = $('setupBox'), show = $('showSetup'), done = $('setupDoneBtn');
+    if (!box) return;
+    function apply() {
+      var isDone = false;
+      try { isDone = localStorage.getItem('arzanro:setupDone') === '1'; } catch (e) {}
+      box.style.display = isDone ? 'none' : '';
+      if (show) show.style.display = isDone ? 'block' : 'none';
+    }
+    if (done) done.addEventListener('click', function () {
+      try { localStorage.setItem('arzanro:setupDone', '1'); } catch (e) {}
+      apply(); toast('راه‌اندازی پنهان شد؛ از این به بعد فقط با همین لینک.');
+    });
+    if (show) show.addEventListener('click', function () {
+      try { localStorage.removeItem('arzanro:setupDone'); } catch (e) {}
+      apply();
+    });
+    apply();
+  })();
   initMap(); renderFields(); renderPlaces(); handleHash();
   if ('serviceWorker' in navigator && /^https:$/.test(location.protocol)) {
     navigator.serviceWorker.register('sw.js').catch(function () {});
