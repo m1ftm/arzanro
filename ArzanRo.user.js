@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ArzānRo
 // @description  قیمت و مکان‌های منتخب اسنپ و تپسی را با نشست خودت در صفحه رسمی می‌خواند و به ArzānRo برمی‌گرداند؛ سفر درخواست نمی‌کند.
-// @version      1.2.1
+// @version      1.3.0
 // @match        https://app.snapp.taxi/*
 // @match        https://app.tapsi.cab/*
 // @run-at       document-start
@@ -269,7 +269,7 @@
   /* ---------- page side ---------- */
   var SERVICE = serviceForHost(location.hostname);
   if (!SERVICE) return;
-  var SCRIPT_VERSION = '۱.۲';
+  var SCRIPT_VERSION = '۱.۳';
   var FA_NAME = SERVICE === 'snapp' ? 'اسنپ' : 'تپسی';
   var FA = '۰۱۲۳۴۵۶۷۸۹';
   function faNum(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '٬').replace(/\d/g, function (d) { return FA[d]; }); }
@@ -378,7 +378,15 @@
           body += '<button id="arzanro-retry" style="' + BTN2 + '">دوباره بپرس</button>';
         }
       }
-      body += '<a href="' + next + '" style="' + BTN + ';margin-top:10px">' + nextLabel + '</a>' +
+      /* Auto chain: Snapp -> Tapsi -> back to ArzānRo, no manual tap.
+       * Auth/network pauses for login/retry; cancel stops the timer. */
+      var auto = result.status !== 'auth' && result.status !== 'network';
+      var autoText = SERVICE === 'snapp'
+        ? 'خودکار می‌رویم تپسی تا قیمتش هم بیاید…'
+        : 'خودکار برمی‌گردیم به ArzānRo تا مقایسه را ببینی…';
+      if (auto) body += '<div id="arzanro-auto" style="margin-top:8px;color:#0B6E5D;font-weight:700">' + autoText + '</div>';
+      body += '<a id="arzanro-next" href="' + next + '" style="' + BTN + ';margin-top:10px">' + nextLabel + '</a>' +
+        (auto ? '<button id="arzanro-cancel" style="' + BTN2 + '">لغو رفتن خودکار</button>' : '') +
         '<button id="arzanro-close" style="' + BTN2 + '">بستن</button>' +
         '<div style="font-size:12px;color:#8AA09C;margin-top:6px">فقط قیمت پرسیده شد؛ سفر درخواست نشده است.</div>';
       var d = panel(body);
@@ -387,7 +395,28 @@
         try { localStorage.removeItem(key); } catch (e) {}
         run(p);
       };
-      d.querySelector('#arzanro-close').onclick = function () { d.remove(); };
+      var navTimer = 0, navigated = false;
+      function goNext() {
+        if (navigated) return; navigated = true;
+        clearTimeout(navTimer);
+        try { sessionStorage.removeItem('arzanro:quote'); } catch (e) {}
+        location.href = next;
+      }
+      if (auto) navTimer = setTimeout(goNext, 2600);
+      var cancel = d.querySelector('#arzanro-cancel');
+      if (cancel) cancel.onclick = function () {
+        clearTimeout(navTimer);
+        var a = d.querySelector('#arzanro-auto');
+        if (a) a.textContent = 'رفتن خودکار لغو شد؛ هر وقت خواستی دکمه‌ی بالا را بزن.';
+        cancel.remove();
+      };
+      var nextLink = d.querySelector('#arzanro-next');
+      if (nextLink) nextLink.onclick = function (e) { e.preventDefault(); goNext(); };
+      d.querySelector('#arzanro-close').onclick = function () {
+        clearTimeout(navTimer);
+        try { sessionStorage.removeItem('arzanro:quote'); } catch (e) {}
+        d.remove();
+      };
     };
     if (cached && Date.now() - cached.at < 20000 && cached.result) done(cached.result);
     else quote(p.route).then(function (r) {

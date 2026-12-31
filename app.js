@@ -23,6 +23,13 @@
         return o && o.priceToman > 0 && o.priceToman < 10000000 && typeof o.name === 'string'; });
     });
   }
+  /* Stored result: same shape checks, but no 15-minute expiry — prices
+   * persist across reloads/SW updates until a new route/compare clears
+   * them; the stale badge + quote time keep old prices honest. */
+  function validStoredResult(r, now) {
+    if (!r || !r.at || r.at > (now || Date.now()) + 15 * 60 * 1000) return false;
+    return validResult(r, r.at);
+  }
   function validPlacesResult(r, now) {
     if (!r || r.v !== 1 || !r.results) return false;
     if (!r.at || Math.abs((now || Date.now()) - r.at) > 15 * 60 * 1000) return false;
@@ -40,7 +47,7 @@
     });
   }
   if (typeof module === 'object' && module.exports) {
-    module.exports = { b64e: b64e, b64d: b64d, validResult: validResult, validPlacesResult: validPlacesResult, faNum: faNum };
+    module.exports = { b64e: b64e, b64d: b64d, validResult: validResult, validStoredResult: validStoredResult, validPlacesResult: validPlacesResult, faNum: faNum };
     return;
   }
 
@@ -59,7 +66,8 @@
     lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="10.5" width="14" height="9.5" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg>',
     alert: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 8v5M12 16.4v.1"/></svg>'
   };
-  /* Fresh route every launch: in-memory only, never persisted. */
+  /* Route is session-only EXCEPT the last compared route+prices, which
+ * persist (arzanro:lastResult) so returning prices never flash away. */
   var pick = { origin: null, destination: null, originLabel: '', destinationLabel: '' };
   var armed = 'origin', map = null, markers = {}, lastResult = null;
   var sample = /[?&]sample=1/.test(location.search);
@@ -215,6 +223,7 @@
     }).catch(function () {});
   }
   function setPoint(which, pt, name) {
+    clearStoredResult();
     pick[which] = { lat: +pt.lat, lng: +pt.lng };
     store('arzanro:lastPicked', JSON.stringify({ lat: pick[which].lat, lng: pick[which].lng, at: Date.now() }));
     if (which === 'origin') pick.originLabel = name || ''; else pick.destinationLabel = name || '';
@@ -225,9 +234,10 @@
   ['origin', 'destination'].forEach(function (w) {
     $('fieldmain-' + w).onclick = function () { openPicker(w); };
     $('searchbtn-' + w).onclick = function () { openPicker(w, true); };
-    $('clear-' + w).onclick = function () { pick[w] = null; if (w === 'origin') pick.originLabel = ''; else pick.destinationLabel = ''; armed = w; renderFields(); syncMarkers(); };
+    $('clear-' + w).onclick = function () { clearStoredResult(); pick[w] = null; if (w === 'origin') pick.originLabel = ''; else pick.destinationLabel = ''; armed = w; renderFields(); syncMarkers(); };
   });
   $('swapBtn').onclick = function () {
+    clearStoredResult();
     var o = pick.origin, d = pick.destination, ol = pick.originLabel, dl = pick.destinationLabel;
     pick.origin = d; pick.destination = o; pick.originLabel = dl; pick.destinationLabel = ol;
     renderFields(); syncMarkers();
@@ -565,10 +575,11 @@
     var last = +store('arzanro:lastQuote') || 0;
     if (Date.now() - last < 20000) { toast('کمی صبر کن و دوباره بزن.'); return; }
     store('arzanro:lastQuote', String(Date.now()));
+    clearStoredResult(); /* new compare replaces the persisted prices */
     var payload = { v: 1, stage: 'snapp', nonce: Math.random().toString(36).slice(2) + Date.now().toString(36),
       route: [pick.origin, pick.destination], labels: [pick.originLabel, pick.destinationLabel],
       ret: returnUrl(), at: Date.now(), results: {} };
-    toast('اول اسنپ، بعد تپسی؛ قیمت هر دو برمی‌گردد همین‌جا.');
+    toast('خودکار می‌رویم اسنپ، بعد تپسی و برمی‌گردیم همین‌جا؛ دستت به چیزی نزن.');
     location.href = 'https://app.snapp.taxi/#arzanro=' + b64e(payload);
   }
   $('quoteBtn').onclick = startQuote;
@@ -625,8 +636,27 @@
       '<li><span class="n">۲</span><span>قیمت هر دو سرویس را همین‌جا ببین.</span></li>' +
       '<li><span class="n">۳</span><span>با ارزان‌ترین برو؛ مسیر آماده منتقل می‌شود و آنجا تأیید می‌کنی.</span></li></ol></div>';
   }
+  function storeResult(r) {
+    if (sample) return;
+    try { localStorage.setItem('arzanro:lastResult', JSON.stringify(r)); } catch (e) {}
+  }
+  function storedResult() {
+    try {
+      var r = JSON.parse(store('arzanro:lastResult') || 'null');
+      return validStoredResult(r) ? r : null;
+    } catch (e) { return null; }
+  }
+  /* Only a new route/compare clears persisted prices. */
+  function clearStoredResult() {
+    if (!lastResult && !store('arzanro:lastResult')) return;
+    lastResult = null;
+    try { localStorage.removeItem('arzanro:lastResult'); } catch (e) {}
+    var main = $('main');
+    if (main && main.querySelector('.card.route')) main.innerHTML = emptyHtml();
+  }
   function renderResults(r) {
     lastResult = r;
+    storeResult(r); /* persist BEFORE anything can reload the page */
     pick.origin = r.route[0]; pick.destination = r.route[r.route.length - 1];
     pick.originLabel = (r.labels && r.labels[0]) || ''; pick.destinationLabel = (r.labels && r.labels[1]) || '';
     armed = 'destination'; renderFields(); syncMarkers();
@@ -703,18 +733,29 @@
     return true;
   }
   function handleHash() {
-    if (handlePlacesHash()) return;
+    if (handlePlacesHash()) return true;
     var m = /#arzanro-result=([A-Za-z0-9\-_]+)/.exec(location.hash || '');
-    if (!m) return;
+    if (!m) return false;
     var r = b64d(m[1]);
+    /* Persist first, then clear the fragment: a SW-update reload right
+     * after this must restore the prices, not flash them away. */
+    if (validResult(r)) storeResult(r);
     history.replaceState(null, '', location.pathname + location.search);
-    if (validResult(r)) renderResults(r); else toast('نتیجه قیمت معتبر نبود؛ دوباره مقایسه کن.');
+    if (validResult(r)) { renderResults(r); return true; }
+    toast('نتیجه قیمت معتبر نبود؛ دوباره مقایسه کن.');
+    return false;
+  }
+  function restoreResult() {
+    var r = storedResult();
+    if (!r) return false;
+    renderResults(r);
+    return true;
   }
 
   /* ---------- settings / diagnostics / setup ---------- */
   function diagText() {
     var imp = null; try { imp = JSON.parse(store('arzanro:lastImportResult') || 'null'); } catch (e) {}
-    return ['ArzānRo نسخه وب ۱۳ (مثل اندروید ۰.۸.۲)',
+    return ['ArzānRo نسخه وب ۱۴ (مثل اندروید ۰.۸.۲)',
       'اسنپ: ' + (isIn('snapp') ? 'وارد شده‌ای (نشانه محلی)' : 'وارد نشده‌ای') +
       ' | تپسی: ' + (isIn('tapsi') ? 'وارد شده‌ای (نشانه محلی)' : 'وارد نشده‌ای'),
       'مکان‌های ذخیره‌شده: ' + C.faDigits(places().length),
@@ -764,17 +805,21 @@
     }, 600);
   }
 
-  $('main').innerHTML = emptyHtml();
-  initMap(); renderFields(); renderPlaces(); renderAccounts(); applySetup(); handleHash();
+  initMap(); renderFields(); renderPlaces(); renderAccounts(); applySetup();
+  if (!handleHash() && !restoreResult() && !sample) $('main').innerHTML = emptyHtml();
+  window.addEventListener('hashchange', function () { handleHash(); });
+  window.addEventListener('pageshow', function () {
+    if (!lastResult) restoreResult();
+  });
   if ('serviceWorker' in navigator && /^https:$/.test(location.protocol)) {
     var hadController = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.addEventListener('controllerchange', function () {
       if (!hadController) return;
-      try { if (sessionStorage.getItem('arzanro:swReloaded') === '12') return;
-        sessionStorage.setItem('arzanro:swReloaded', '12'); } catch (e) {}
+      try { if (sessionStorage.getItem('arzanro:swReloaded') === '14') return;
+        sessionStorage.setItem('arzanro:swReloaded', '14'); } catch (e) {}
       location.reload();
     });
-    navigator.serviceWorker.register('sw.js?v=13', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('sw.js?v=14', { updateViaCache: 'none' })
       .then(function (reg) { return reg.update(); }).catch(function () {});
   }
 })();
