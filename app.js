@@ -30,8 +30,27 @@
       });
     });
   }
+  function validPlacesResult(r, now) {
+    if (!r || r.v !== 1 || !r.results) return false;
+    if (!r.at || Math.abs((now || Date.now()) - r.at) > 15 * 60 * 1000) return false;
+    return ['snapp', 'tapsi'].every(function (id) {
+      var s = r.results[id];
+      if (!s) return true;
+      if (['ok', 'auth', 'uncertain'].indexOf(s.status) < 0) return false;
+      if (!Array.isArray(s.places) || s.places.length > 30) return false;
+      return s.places.every(function (p) {
+        return p && typeof p.name === 'string' && p.name.length <= 60 &&
+          isFinite(+p.lat) && +p.lat >= 24 && +p.lat <= 40.5 &&
+          isFinite(+p.lng) && +p.lng >= 44 && +p.lng <= 63.5 &&
+          Array.isArray(p.provenance) && p.provenance.some(function (e) {
+            return e && e.v === 2 && e.service === id && e.method === 'network' && e.kind === 'favorite';
+          });
+      });
+    });
+  }
   if (typeof module === 'object' && module.exports) {
-    module.exports = { b64e: b64e, b64d: b64d, validResult: validResult, faNum: faNum };
+    module.exports = { b64e: b64e, b64d: b64d, validResult: validResult,
+      validPlacesResult: validPlacesResult, faNum: faNum };
     return;
   }
 
@@ -113,23 +132,39 @@
     map.on('error', function () {});
   }
 
-  /* manual favorites only on iPhone v1: no account import, so no place can
-   * ever arrive from someone else's account. */
-  function places() { try { return JSON.parse(localStorage.getItem('arzanro:places') || '[]'); } catch (e) { return []; } }
+  /* Favorite places: manual stars + strict account import (allowlist in
+   * the userscript, provenance re-validated here by core). Uncertain
+   * provenance is refused, so no place arrives from someone else. */
+  function places() {
+    try {
+      var raw = JSON.parse(localStorage.getItem('arzanro:places') || '[]');
+      if (!Array.isArray(raw)) return [];
+      raw = raw.map(function (p) {
+        return p && p.manual == null && !p.sources
+          ? Object.assign({}, p, { manual: true, starred: true }) : p;
+      });
+      return C.parseImportedPlaces(raw);
+    } catch (e) { return []; }
+  }
   function savePlaces(p) { localStorage.setItem('arzanro:places', JSON.stringify(p.slice(0, 30))); }
   function renderPlaces() {
     var row = $('places'); row.innerHTML = '';
     var manage = $('placesManage'); if (manage) manage.innerHTML = '';
     places().forEach(function (p, i) {
       var b = document.createElement('button'); b.className = 'chip';
-      b.innerHTML = '<span class="star">★</span> ';
+      b.innerHTML = '<span class="star">★</span> ' + (p.sources || []).map(function (s) {
+        return '<span class="srcdot ' + s + '"></span>';
+      }).join('');
       b.appendChild(document.createTextNode(p.name));
       b.onclick = function () { setPoint(armed, p, p.name); if (map) map.flyTo({ center: [p.lng, p.lat], zoom: 14 }); };
       row.appendChild(b);
       if (manage) {
         var r = document.createElement('div'); r.className = 'placerow';
         var nm = document.createElement('span'); nm.className = 'nm';
-        nm.innerHTML = '<span class="star">★</span> '; nm.appendChild(document.createTextNode(p.name));
+        nm.innerHTML = '<span class="star">★</span> ' + (p.sources || []).map(function (s) {
+          return '<span class="srcdot ' + s + '"></span>';
+        }).join('');
+        nm.appendChild(document.createTextNode(p.name));
         r.appendChild(nm);
         [['↑', -1, 'بالا'], ['↓', 1, 'پایین']].forEach(function (cfg) {
           var mb = document.createElement('button'); mb.type = 'button'; mb.textContent = cfg[0];
@@ -152,7 +187,7 @@
     if (!pt) { toast('اول یک نقطه روی نقشه انتخاب کن.'); return; }
     var name = prompt('اسم این مکان؟', label(armed) || '');
     if (!name || !name.trim()) return;
-    var a = places(); a.push({ name: name.trim().slice(0, 40), lat: pt.lat, lng: pt.lng }); savePlaces(a); renderPlaces();
+    var a = places(); a.push({ name: name.trim().slice(0, 40), lat: pt.lat, lng: pt.lng, manual: true, starred: true, sources: [] }); savePlaces(a); renderPlaces();
     toast('«' + name.trim() + '» ذخیره شد؛ از فهرست ستاره‌ها انتخابش کن.');
   };
 
@@ -257,7 +292,46 @@
     $('cards').scrollIntoView({ behavior: 'smooth' });
   }
 
+  var importBtn = $('importPlacesBtn');
+  if (importBtn) importBtn.onclick = function () {
+    var last = +localStorage.getItem('arzanro:lastImport') || 0;
+    if (Date.now() - last < 30000) { toast('کمی صبر کن و دوباره بزن.'); return; }
+    localStorage.setItem('arzanro:lastImport', String(Date.now()));
+    var payload = { v: 1, kind: 'import', stage: 'snapp',
+      nonce: Math.random().toString(36).slice(2) + Date.now().toString(36),
+      ret: returnUrl(), at: Date.now(), results: {} };
+    try { sessionStorage.setItem('arzanro:importNonce', payload.nonce); } catch (e) {}
+    toast('اول اسنپ، بعد تپسی؛ مکان‌های منتخبت برمی‌گردد همین‌جا.');
+    location.href = 'https://app.snapp.taxi/#arzanro-import=' + b64e(payload);
+  };
+  function handlePlacesHash() {
+    var m = /#arzanro-places=([A-Za-z0-9\-_]+)/.exec(location.hash || '');
+    if (!m) return false;
+    var r = b64d(m[1]);
+    history.replaceState(null, '', location.pathname + location.search);
+    if (!validPlacesResult(r)) { toast('نتیجه آوردن مکان معتبر نبود؛ دوباره بزن.'); return true; }
+    var msgs = [];
+    ['snapp', 'tapsi'].forEach(function (id) {
+      var s = r.results[id], fa = id === 'snapp' ? 'اسنپ' : 'تپسی';
+      if (!s) return;
+      if (s.status === 'ok' && s.places.length) {
+        savePlaces(C.mergeImportedPlaces(places(), s.places, id));
+        try { localStorage.setItem('arzanro:loggedIn:' + id, '1'); } catch (e) {}
+        msgs.push(faNum(s.places.length) + ' مکان از ' + fa + ' آمد');
+      } else if (s.status === 'auth') {
+        msgs.push('در ' + fa + ' وارد نشده‌ای؛ مکان‌هایش نیامد');
+      } else {
+        msgs.push('مکان قطعیِ حساب فعال ' + fa + ' پیدا نشد؛ برای امنیت چیزی وارد نشد');
+      }
+    });
+    renderPlaces();
+    toast(msgs.join(' · ') || 'مکانی نیامد.');
+    var wrap = $('placesWrap');
+    if (wrap && places().length) wrap.scrollIntoView({ behavior: 'smooth' });
+    return true;
+  }
   function handleHash() {
+    if (handlePlacesHash()) return;
     var m = /#arzanro-result=([A-Za-z0-9\-_]+)/.exec(location.hash || '');
     if (!m) return;
     var r = b64d(m[1]);
@@ -339,12 +413,12 @@
     navigator.serviceWorker.addEventListener('controllerchange', function () {
       if (!hadController) return;
       try {
-        if (sessionStorage.getItem('arzanro:swReloaded') === '5') return;
-        sessionStorage.setItem('arzanro:swReloaded', '5');
+        if (sessionStorage.getItem('arzanro:swReloaded') === '6') return;
+        sessionStorage.setItem('arzanro:swReloaded', '6');
       } catch (e) {}
       location.reload();
     });
-    navigator.serviceWorker.register('sw.js?v=5', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('sw.js?v=6', { updateViaCache: 'none' })
       .then(function (reg) { return reg.update(); })
       .catch(function () {});
   }

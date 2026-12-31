@@ -40,7 +40,7 @@ h1{margin:0;font-size:28px;letter-spacing:.2px}.tag{color:#5C7370;font-size:14px
 .result{display:block;width:100%;text-align:right;background:#fff;border:none;border-bottom:1px solid #F0EADD;padding:11px 6px;font:inherit}
 #places{display:flex;gap:8px;overflow-x:auto;padding:8px 2px}
 .chip{flex:none;background:#FFF8E8;border:1px solid #F0DFB2;border-radius:999px;padding:7px 14px;font:inherit;font-size:15px}
-.star{color:#F2B705}
+.star{color:#F2B705}.srcdot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-left:5px;vertical-align:1px}.srcdot.snapp{background:#0B7A55}.srcdot.tapsi{background:#E86A17}
 .rowbtns{display:flex;gap:9px;margin-top:10px}
 .rowbtns button{flex:1;background:#EAF4F1;color:#0B6E5D;border:none;border-radius:14px;padding:11px;font:inherit;font-weight:700}
 #compareBtn{width:100%;background:#0B6E5D;color:#fff;border:none;border-radius:18px;padding:16px;font:inherit;
@@ -114,9 +114,9 @@ h1{margin:0;font-size:28px;letter-spacing:.2px}.tag{color:#5C7370;font-size:14px
   <button class="field empty" id="destinationField"><span class="dot d"></span><span class="lab">مقصد</span><span class="val">مقصد کجاست؟</span></button>
   <input id="search" type="search" placeholder="جستجوی مکان…" autocomplete="off">
   <div id="results"></div>
-  <div class="favnote"><b>مکان‌های منتخب آیفون:</b> مکان‌های ذخیره‌شده داخل حساب اسنپ و تپسی به نسخه آیفون آورده نمی‌شوند؛ این عمدی و برای امنیت است تا مکان حساب دیگری قاطی نشود. نقطه را روی نقشه انتخاب کن و با ستاره و اسم دلخواهت همین‌جا ذخیره کن؛ بعد با یک ضربه مبدأ یا مقصد می‌شود.</div>
+  <div class="favnote"><b>مکان‌های منتخب تو:</b> دکمه زیر مکان‌های ذخیره‌شده حساب فعال خودت را از اسنپ و تپسی می‌آورد؛ فقط منتخب‌های قطعی، نه پیشنهادها و سفرها. ستاره طلایی و دایره سبز اسنپ و نارنجی تپسی منبع را نشان می‌دهد.</div>
   <div id="placesWrap" style="display:none"><div id="places"></div><div id="placesManage"></div></div>
-  <div class="rowbtns"><button id="savePlaceBtn">★ ذخیره این نقطه با اسم</button></div>
+  <div class="rowbtns"><button id="importPlacesBtn">آوردن مکان‌های منتخب</button><button id="savePlaceBtn">★ ذخیره این نقطه با اسم</button></div>
   <button id="compareBtn" disabled>اول مبدأ و مقصد را انتخاب کن</button>
   <div class="muted" style="font-size:13px;margin-top:9px">با زدن مقایسه، اول صفحه رسمی اسنپ و بعد تپسی باز می‌شود؛ در هرکدام «ادامه» را بزن تا هر دو قیمت همین‌جا بیاید. سفر خودکار درخواست نمی‌شود.</div>
 </div>
@@ -129,7 +129,7 @@ h1{margin:0;font-size:28px;letter-spacing:.2px}.tag{color:#5C7370;font-size:14px
   صادقانه: فقط با لینک نمی‌شود قیمت گرفت؛ مرورگر سافاری به‌خاطر امنیت اجازه نمی‌دهد یک سایت، قیمت را از صفحه اسنپ و تپسی بخواند. برای همین <b>یک بار</b> اپ رایگان Userscripts و اسکریپت ارزان‌رو لازم است. بعد از آن همه‌چیز فقط با همین لینک است و دیگر کاری لازم نیست.
   <div class="setupbtns">
     <a class="primary" href="https://apps.apple.com/tr/app/userscripts/id1463298887">۱) نصب اپ رایگان Userscripts</a>
-    <a class="primary" href="ArzanRo.user.js">۲) نصب اسکریپت ارزان‌رو</a>
+    <a class="primary" href="ArzanRo.user.js">۲) نصب/به‌روزرسانی اسکریپت ارزان‌رو (نسخه ۱.۱)</a>
     <a class="soft" href="guide.html">راهنمای قدم‌به‌قدم</a>
     <button id="setupDoneBtn" type="button">انجام شد، این بخش را پنهان کن</button>
   </div>
@@ -139,13 +139,13 @@ h1{margin:0;font-size:28px;letter-spacing:.2px}.tag{color:#5C7370;font-size:14px
   <div class="muted">نمونه اولیه شخصی و غیررسمی؛ ارتباطی با اسنپ و تپسی ندارد.</div>
 </div>
 <button id="showSetup" type="button">نمایش راه‌اندازی آیفون</button>
-<div class="credit">نسخه وب ۵ · By : M1FTM</div>
+<div class="credit">نسخه وب ۶ · By : M1FTM</div>
 <div id="toast"></div>
 
 <script src="core.js"></script>
 <script src="tapsi-style.js"></script>
 <script src="maplibre/maplibre-gl.js"></script>
 <script src="glyphs.js"></script>
-<script src="app.js?v=5"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>

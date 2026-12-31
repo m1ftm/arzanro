@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         ArzānRo
-// @description  قیمت اسنپ و تپسی را با نشست خودت در صفحه رسمی می‌پرسد و به ArzānRo برمی‌گرداند؛ سفر درخواست نمی‌کند.
-// @version      1.0.0
+// @description  قیمت و مکان‌های منتخب اسنپ و تپسی را با نشست خودت در صفحه رسمی می‌خواند و به ArzānRo برمی‌گرداند؛ سفر درخواست نمی‌کند.
+// @version      1.1.0
 // @match        https://app.snapp.taxi/*
 // @match        https://app.tapsi.cab/*
-// @run-at       document-idle
+// @run-at       document-start
 // @inject-into  content
 // @grant        none
 // @noframes
@@ -102,10 +102,158 @@
     return p.ret.split('#')[0] + '#arzanro-result=' + b64e({
       v: 1, nonce: p.nonce, route: p.route, labels: p.labels || [], results: results, at: Date.now() });
   }
+
+  /* ---------- favorite places: SECURITY allowlist (Android v0.8 parity) ----------
+   * Only explicit favorites/savedAddresses collections, explicit home/work
+   * saved-address fields, or objects explicitly flagged favorite/saved in
+   * the ACTIVE session's own network JSON. Page storage is NEVER scanned;
+   * suggested/recent/search/public/map/ride data is refused. Ambiguous
+   * multi-account data imports nothing. */
+  function normKey(k) { return String(k || '').toLowerCase().replace(/[^a-z]/g, ''); }
+  function canonName(name) {
+    var s = String(name || '').replace(/ي/g, 'ی').replace(/ك/g, 'ک').toLowerCase()
+      .replace(/[‌\s\-_]+/g, '').replace(/[«»"'()]/g, '');
+    if (['خانه','منزل','home','خونه'].indexOf(s) >= 0) return 'home';
+    if (['محلکار','کار','work','دفتر','office','محل'].indexOf(s) >= 0) return 'work';
+    return s;
+  }
+  var GENERIC_NAMES = ['iran','ایران','پیشنهادتپسی','پیشنهاداسنپ','suggestion',
+    'suggestions','recommended','venues','poi','tiles','tile','mbtiles','layers','layer','source','sources'];
+  function junkName(name) {
+    var s = String(name == null ? '' : name).replace(/\s+/g, ' ').trim();
+    if (!s || /[\\\/]/.test(s) || /:\/\//.test(s) || /^www\./i.test(s)) return true;
+    if (/\.mbtiles\b/i.test(s) || /(mbtiles|tileset|house_numbers|glyphs|sprite)/i.test(s)) return true;
+    if (!/\s/.test(s) && /\.(json|png|jpe?g|svg|webp|gif|js|css|html?|xml|txt|db|sqlite|bin|dat|pbf|mvt|woff2?|ttf)$/i.test(s)) return true;
+    if (/^[A-Za-z0-9]+([._\-][A-Za-z0-9]+)+$/.test(s)) return true;
+    return GENERIC_NAMES.indexOf(canonName(s)) >= 0;
+  }
+  function cleanName(s) {
+    s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+    if (!s || s.length > 60 || /^[\d۰-۹\s+\-()]+$/.test(s) || junkName(s)) return '';
+    return s;
+  }
+  function iranPoint(lat, lng) {
+    lat = +lat; lng = +lng;
+    return isFinite(lat) && isFinite(lng) && lat >= 24 && lat <= 40.5 && lng >= 44 && lng <= 63.5
+      ? { lat: lat, lng: lng } : null;
+  }
+  function coordsOf(obj) {
+    if (!obj || typeof obj !== 'object') return null;
+    var d = iranPoint(obj.lat != null ? obj.lat : obj.latitude,
+      obj.lng != null ? obj.lng : (obj.lon != null ? obj.lon : obj.longitude));
+    if (d) return d;
+    var nests = [obj.location, obj.position, obj.point, obj.coordinate, obj.coordinates, obj.geo, obj.center];
+    for (var i = 0; i < nests.length; i++) {
+      var n = nests[i];
+      if (Array.isArray(n) && n.length >= 2) { var p = iranPoint(n[1], n[0]); if (p) return p; }
+      else if (n && typeof n === 'object') { var q = coordsOf(n); if (q) return q; }
+    }
+    return null;
+  }
+  var SENSITIVE = /token|auth|session|phone|otp|password|secret|cookie|credential/i;
+  var REJECT = ['driver','driverid','plate','rideid','car','vehicle','token','accesstoken','refreshtoken'];
+  function hasReject(obj) {
+    return Object.keys(obj).some(function (k) {
+      return REJECT.indexOf(k.toLowerCase().replace(/[^a-z_]/g, '')) >= 0 || SENSITIVE.test(k);
+    });
+  }
+  function nameOf(obj) {
+    var name = cleanName(obj.name || obj.title || obj.label || obj.displayName || obj.display_name || '');
+    if (name) return name;
+    var kind = canonName(obj.type || obj.category || obj.tag || obj.kind || '');
+    return kind === 'home' ? 'خانه' : kind === 'work' ? 'محل کار' : '';
+  }
+  var FAV_COLLECTIONS = ['favorites','favourites','favoriteplaces','favouriteplaces',
+    'savedplaces','savedaddresses','favoriteaddresses','favouriteaddresses','bookmarkedplaces','addressbook'];
+  var FAV_SINGLES = ['homeaddress','workaddress','favoriteaddress','favouriteaddress','savedaddress'];
+  var NON_FAV = /^(suggested|suggestions|recommended|recent|recents|history|search|results|popular|nearby|public|venues|poi|places|locations|destinations|origins|rides|trips|orders)$/i;
+  var ACCOUNT_PARENT = /^(accounts|users|profiles|passengers|accountlist|userlist)$/i;
+  var ACTIVE_KEYS = ['isactive','active','iscurrent','current','isselected','selected','isdefault','default','isinuse','inuse'];
+  function flagValue(node, wanted) {
+    return Object.keys(node || {}).some(function (k) {
+      if (ACTIVE_KEYS.indexOf(normKey(k)) < 0) return false;
+      var v = node[k];
+      return v === wanted || String(v).toLowerCase() === String(wanted);
+    });
+  }
+  function accountLike(node) {
+    return !!node && typeof node === 'object' && !Array.isArray(node) && Object.keys(node).some(function (k) {
+      return /^(account|user|profile|passenger)(id|_id)?$/i.test(k) || /^(phone|mobile|msisdn)$/i.test(k) ||
+        /^(favorites|favourites|savedplaces|addresses)$/i.test(k);
+    });
+  }
+  function explicitFavFlag(node) {
+    return Object.keys(node || {}).some(function (k) {
+      return ['isfavorite','isfavourite','favorite','favourite','issaved','saved','isbookmarked','bookmarked']
+        .indexOf(normKey(k)) >= 0 && (node[k] === true || String(node[k]).toLowerCase() === 'true');
+    });
+  }
+  function extractFavorites(json, max) {
+    var out = [], seen = typeof WeakSet === 'function' ? new WeakSet() : null, budget = 4000;
+    function add(node, forcedName) {
+      if (!node || typeof node !== 'object' || Array.isArray(node) || hasReject(node)) return;
+      var name = forcedName || nameOf(node), point = name ? coordsOf(node) : null;
+      if (!name || !point) return;
+      var addr = String(node.address || node.fullAddress || node.full_address ||
+        node.description || node.subtitle || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+      var dup = out.some(function (p) {
+        var dLat = (p.lat - point.lat) * 111000, dLng = (p.lng - point.lng) * 90000;
+        var dist = Math.sqrt(dLat * dLat + dLng * dLng);
+        return dist < 80 || (canonName(p.name) === canonName(name) && dist < 2000);
+      });
+      if (!dup) out.push({ name: name, address: addr, lat: point.lat, lng: point.lng });
+    }
+    function walk(node, depth, parentKey, inFav) {
+      if (!node || typeof node !== 'object' || depth > 8 || budget-- <= 0) return;
+      if (seen) { if (seen.has(node)) return; seen.add(node); }
+      if (!Array.isArray(node) && flagValue(node, false) &&
+          (ACCOUNT_PARENT.test(String(parentKey || '')) || accountLike(node))) return;
+      if (Array.isArray(node)) {
+        var items = node.slice(0, 200);
+        if (ACCOUNT_PARENT.test(String(parentKey || ''))) {
+          items = items.filter(function (it) { return it && typeof it === 'object' && flagValue(it, true); });
+          if (items.length !== 1) return; /* ambiguous active account: nothing */
+        }
+        items.forEach(function (it) { walk(it, depth + 1, parentKey, inFav); });
+        return;
+      }
+      if (inFav || explicitFavFlag(node)) add(node);
+      Object.keys(node).slice(0, 60).forEach(function (k) {
+        if (SENSITIVE.test(k) || REJECT.indexOf(k.toLowerCase().replace(/[^a-z_]/g, '')) >= 0) return;
+        var nk = normKey(k);
+        if (NON_FAV.test(nk)) return;
+        if (FAV_SINGLES.indexOf(nk) >= 0) {
+          add(node[k], nk === 'homeaddress' ? 'خانه' : nk === 'workaddress' ? 'محل کار' : '');
+          return;
+        }
+        walk(node[k], depth + 1, k, inFav || FAV_COLLECTIONS.indexOf(nk) >= 0);
+      });
+    }
+    walk(json, 0, '', false);
+    return out.slice(0, max || 30);
+  }
+  function validImportPayload(p, service, now) {
+    if (!p || p.v !== 1 || p.kind !== 'import' || p.stage !== service) return false;
+    if (!p.at || Math.abs((now || Date.now()) - p.at) > 15 * 60 * 1000) return false;
+    try { var u = new URL(p.ret); return u.protocol === 'https:' || u.hostname === 'localhost'; }
+    catch (e) { return false; }
+  }
+  function importNextUrl(p, service, result) {
+    var results = Object.assign({}, p.results || {});
+    results[service] = result;
+    if (service === 'snapp') {
+      var next = Object.assign({}, p, { stage: 'tapsi', results: results, at: Date.now() });
+      return 'https://app.tapsi.cab/#arzanro-import=' + b64e(next);
+    }
+    return p.ret.split('#')[0] + '#arzanro-places=' + b64e({
+      v: 1, nonce: p.nonce, results: results, at: Date.now() });
+  }
   if (typeof module === 'object' && module.exports) {
     module.exports = { validPoints: validPoints, b64e: b64e, b64d: b64d, serviceForHost: serviceForHost,
       validPayload: validPayload, snappBody: snappBody, tapsiBody: tapsiBody,
-      parseSnapp: parseSnapp, parseTapsi: parseTapsi, nextUrl: nextUrl };
+      parseSnapp: parseSnapp, parseTapsi: parseTapsi, nextUrl: nextUrl,
+      extractFavorites: extractFavorites, validImportPayload: validImportPayload,
+      importNextUrl: importNextUrl };
     return;
   }
 
@@ -118,6 +266,10 @@
   function esc(s){return String(s||'').replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
   function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
 
+  function onReady(fn) {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fn);
+    else fn();
+  }
   function panel(html) {
     var old = document.getElementById('arzanro-panel');
     if (old) old.remove();
@@ -247,25 +399,190 @@
     document.body.appendChild(b);
   }
 
+
+  /* ---------- favorite import: watch THIS session's network only ---------- */
+  var importFound = [];
+  var importEpoch = null;
+  function sessionFingerprint() {
+    var raw = authHeader() || '';
+    if (!raw && SERVICE === 'tapsi') { try { raw = document.cookie || ''; } catch (e) {} }
+    if (!raw) return signedInGuess() === true ? 'signed-in' : 'signed-out';
+    var h = 2166136261;
+    for (var i = 0; i < raw.length; i++) { h ^= raw.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return 's' + (h >>> 0);
+  }
+  function signedInGuess() {
+    if (SERVICE === 'tapsi') {
+      var v = lsGet('isSignedIn');
+      return v === 'true' ? true : v === 'false' ? false : null;
+    }
+    return !!authHeader();
+  }
+  function ownHost(url) {
+    try {
+      var host = new URL(url, location.href).hostname.toLowerCase();
+      var suffixes = SERVICE === 'tapsi' ? ['tapsi.cab', 'tap30.services'] : ['snapp.taxi'];
+      return suffixes.some(function (s) { return host === s || host.slice(-(s.length + 1)) === '.' + s; });
+    } catch (e) { return false; }
+  }
+  function scanJson(url, json) {
+    if (!json || typeof json !== 'object' || !ownHost(url)) return;
+    var epoch = sessionFingerprint();
+    if (epoch === 'signed-out') return; /* no active-session attribution */
+    if (importEpoch === null) importEpoch = epoch;
+    if (epoch !== importEpoch) { importFound = []; importEpoch = epoch; } /* account switch */
+    extractFavorites(json).forEach(function (p) {
+      var dup = importFound.some(function (e) {
+        var dLat = (e.lat - p.lat) * 111000, dLng = (e.lng - p.lng) * 90000;
+        return Math.sqrt(dLat * dLat + dLng * dLng) < 80;
+      });
+      if (!dup && importFound.length < 30) importFound.push(p);
+    });
+  }
+  function hookNetwork() {
+    if (window.__arzanHooked) return;
+    window.__arzanHooked = true;
+    var nativeFetch = window.fetch;
+    if (typeof nativeFetch === 'function') {
+      window.fetch = function () {
+        var args = arguments;
+        var url = '';
+        try { url = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url) || ''; } catch (e) {}
+        return nativeFetch.apply(this, args).then(function (r) {
+          try {
+            if (r && r.ok && ownHost(url)) r.clone().json().then(function (j) { scanJson(url, j); }, function () {});
+          } catch (e) {}
+          return r;
+        });
+      };
+    }
+    var XHR = window.XMLHttpRequest;
+    if (XHR && XHR.prototype) {
+      var open = XHR.prototype.open, send = XHR.prototype.send;
+      XHR.prototype.open = function (method, url) { this.__arzanUrl = url; return open.apply(this, arguments); };
+      XHR.prototype.send = function () {
+        var xhr = this;
+        xhr.addEventListener('load', function () {
+          try {
+            if (xhr.status >= 200 && xhr.status < 300 && ownHost(xhr.__arzanUrl || '') &&
+                typeof xhr.responseText === 'string' && xhr.responseText.length < 2000000) {
+              scanJson(xhr.__arzanUrl, JSON.parse(xhr.responseText));
+            }
+          } catch (e) {}
+        });
+        return send.apply(this, arguments);
+      };
+    }
+  }
+  function runImport(p) {
+    hookNetwork();
+    var started = Date.now();
+    onReady(function () {
+      panel('<b style="font-size:17px">ArzānRo</b><div>در حال خواندن مکان‌های منتخب ' + FA_NAME +
+        ' از حساب فعالت… اگر وارد نشده‌ای، همین‌جا وارد شو.</div>');
+    });
+    var finish = function () {
+      var epoch = sessionFingerprint();
+      var signedOut = epoch === 'signed-out' || signedInGuess() === false;
+      var places = (!signedOut && epoch === importEpoch) ? importFound : [];
+      var result = places.length
+        ? { status: 'ok', places: places.map(function (pl) {
+            return { name: pl.name, address: pl.address || '', lat: pl.lat, lng: pl.lng,
+              source: SERVICE, provenance: [{ v: 2, service: SERVICE, method: 'network',
+                kind: 'favorite', epoch: 1, at: Date.now() }] };
+          }) }
+        : { status: signedOut ? 'auth' : 'uncertain', places: [] };
+      try { sessionStorage.removeItem('arzanro:import'); } catch (e) {}
+      var next = importNextUrl(p, SERVICE, result);
+      var nextLabel = SERVICE === 'snapp' ? 'ادامه با تپسی ‹' : 'بازگشت به ArzānRo ‹';
+      var body = '<b style="font-size:17px">ArzānRo · مکان‌های ' + FA_NAME + '</b>';
+      if (result.status === 'ok') {
+        body += '<div>' + faNum(places.length) + ' مکان منتخب از حساب فعالت پیدا شد:</div>' +
+          places.slice(0, 8).map(function (pl) {
+            return '<div style="border-top:1px dashed #EDE6D8;padding:5px 0">★ ' + esc(pl.name) + '</div>';
+          }).join('') + (places.length > 8 ? '<div>و ' + faNum(places.length - 8) + ' مکان دیگر…</div>' : '');
+      } else if (result.status === 'auth') {
+        body += '<div>در ' + FA_NAME + ' وارد نشده‌ای. همین صفحه رسمی است؛ وارد شو و «دوباره بخوان» را بزن.</div>' +
+          '<button id="arzanro-retry" style="' + BTN2 + '">دوباره بخوان</button>';
+      } else {
+        body += '<div>مکان قطعیِ حساب فعال ' + FA_NAME +
+          ' پیدا نشد؛ برای امنیت چیزی وارد نشد. اگر مکان منتخب داری، بخش مکان‌های ذخیره‌شده ' +
+          FA_NAME + ' را باز کن و «دوباره بخوان» را بزن.</div>' +
+          '<button id="arzanro-retry" style="' + BTN2 + '">دوباره بخوان</button>';
+      }
+      body += '<a href="' + next + '" style="' + BTN + ';margin-top:10px">' + nextLabel + '</a>' +
+        '<button id="arzanro-close" style="' + BTN2 + '">بستن</button>';
+      onReady(function () {
+        var d = panel(body);
+        var retry = d.querySelector('#arzanro-retry');
+        if (retry) retry.onclick = function () {
+          try {
+            sessionStorage.setItem('arzanro:import', JSON.stringify(
+              Object.assign({}, p, { at: Date.now(), reloaded: false })));
+          } catch (e) {}
+          location.reload();
+        };
+        d.querySelector('#arzanro-close').onclick = function () { d.remove(); };
+      });
+    };
+    var tick = function () {
+      if (importFound.length && Date.now() - started > 2500) return finish();
+      if (Date.now() - started > 9000) return finish();
+      setTimeout(tick, 500);
+    };
+    setTimeout(tick, 500);
+  }
+
   var m = /#arzanro=([A-Za-z0-9\-_]+)/.exec(location.hash || '');
   var go = /#arzanro-go=([A-Za-z0-9\-_]+)/.exec(location.hash || '');
-  if (m) {
+  var imp = /#arzanro-import=([A-Za-z0-9\-_]+)/.exec(location.hash || '');
+  var storedImport = null;
+  try { storedImport = JSON.parse(sessionStorage.getItem('arzanro:import') || 'null'); } catch (e) {}
+  if (imp || storedImport) {
+    var ip = imp ? b64d(imp[1]) : storedImport;
+    if (imp) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} }
+    if (validImportPayload(ip, SERVICE)) {
+      hookNetwork(); /* before the page's own requests, thanks to document-start */
+      if (!ip.reloaded) {
+        /* Reload once so favorites responses are captured from the start. */
+        try {
+          sessionStorage.setItem('arzanro:import', JSON.stringify(
+            Object.assign({}, ip, { reloaded: true })));
+        } catch (e) {}
+        location.reload();
+      } else {
+        runImport(ip);
+      }
+    } else {
+      try { sessionStorage.removeItem('arzanro:import'); } catch (e) {}
+      onReady(function () {
+        panel('<b>ArzānRo</b><div>درخواست آوردن مکان معتبر نبود؛ از ArzānRo دوباره بزن.</div>' +
+          '<button id="arzanro-close" style="' + BTN2 + '">بستن</button>')
+          .querySelector('#arzanro-close').onclick = function () {
+            document.getElementById('arzanro-panel').remove(); };
+      });
+    }
+  } else if (m) {
     var p = b64d(m[1]);
-    history.replaceState(null, '', location.pathname + location.search); /* route leaves the URL */
-    if (validPayload(p, SERVICE)) run(p);
-    else panel('<b>ArzānRo</b><div>درخواست قیمت معتبر نبود؛ از ArzānRo دوباره مقایسه کن.</div>' +
-      '<button id="arzanro-close" style="' + BTN2 + '">بستن</button>')
-      .querySelector('#arzanro-close').onclick = function () {
-        document.getElementById('arzanro-panel').remove(); };
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+    if (validPayload(p, SERVICE)) onReady(function () { run(p); });
+    else onReady(function () {
+      panel('<b>ArzānRo</b><div>درخواست قیمت معتبر نبود؛ از ArzānRo دوباره مقایسه کن.</div>' +
+        '<button id="arzanro-close" style="' + BTN2 + '">بستن</button>')
+        .querySelector('#arzanro-close').onclick = function () {
+          document.getElementById('arzanro-panel').remove(); };
+    });
   } else if (go) {
-    history.replaceState(null, '', location.pathname + location.search);
-    badge();
-    panel('<b style="font-size:17px">ArzānRo</b><div>مسیرت به ' + FA_NAME +
-      ' منتقل شد؛ مبدأ و مقصد را همین‌جا بررسی و خودت تأیید کن. ارزان‌رو سفر درخواست نمی‌کند.</div>' +
-      '<button id="arzanro-close" style="' + BTN2 + '">باشه</button>')
-      .querySelector('#arzanro-close').onclick = function () {
-        document.getElementById('arzanro-panel').remove(); };
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+    onReady(function () {
+      badge();
+      panel('<b style="font-size:17px">ArzānRo</b><div>مسیرت به ' + FA_NAME +
+        ' منتقل شد؛ مبدأ و مقصد را همین‌جا بررسی و خودت تأیید کن. ارزان‌رو سفر درخواست نمی‌کند.</div>' +
+        '<button id="arzanro-close" style="' + BTN2 + '">باشه</button>')
+        .querySelector('#arzanro-close').onclick = function () {
+          document.getElementById('arzanro-panel').remove(); };
+    });
   } else {
-    badge();
+    onReady(badge);
   }
 })();
