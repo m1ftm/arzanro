@@ -590,7 +590,7 @@
     var payload = { v: 1, kind: 'import', stage: 'snapp',
       nonce: Math.random().toString(36).slice(2) + Date.now().toString(36),
       ret: returnUrl(), at: Date.now(), results: {} };
-    toast('اول اسنپ، بعد تپسی؛ مکان‌های منتخبت برمی‌گردد همین‌جا.');
+    toast('خودکار می‌رویم اسنپ، بعد تپسی و برمی‌گردیم؛ مکان‌های منتخبت همین‌جا می‌آید.');
     location.href = 'https://app.snapp.taxi/#arzanro-import=' + b64e(payload);
   };
   $('savePlaceBtn').onclick = function () {
@@ -710,23 +710,34 @@
     var r = b64d(m[1]);
     history.replaceState(null, '', location.pathname + location.search);
     if (!validPlacesResult(r)) { toast('نتیجه آوردن مکان معتبر نبود؛ دوباره بزن.'); return true; }
-    var msgs = [], status = [];
+    var msgs = [], status = [], diag = {};
+    var reasonFa = { ok: 'منتخب حساب فعال پیدا شد',
+      auth: 'وارد نشده‌ای',
+      'session-not-detected': 'نشست فعال دیده نشد؛ برای امنیت چیزی وارد نشد',
+      'no-explicit-favorites': 'پاسخ صفحه منتخب صریح نداشت؛ برای امنیت چیزی وارد نشد' };
     ['snapp', 'tapsi'].forEach(function (id) {
       var s = r.results[id]; if (!s) return;
+      var d = s.diag && typeof s.diag === 'object' ? s.diag : {};
+      diag[id] = { scanned: +d.scanned || 0, hinted: +d.hinted || 0,
+        found: +d.found || 0, reason: String(d.reason || s.status),
+        signedIn: String(d.signedIn || 'unknown'), uiClicked: !!d.uiClicked,
+        hintKeys: Array.isArray(d.hintKeys) ? d.hintKeys.slice(0, 20) : [],
+        paths: Array.isArray(d.paths) ? d.paths.slice(0, 10) : [] };
+      var line;
       if (s.status === 'ok' && s.places.length) {
         savePlaces(C.mergeImportedPlaces(places(), s.places, id));
         store('arzanro:loggedIn:' + id, '1');
-        msgs.push(C.faDigits(s.places.length) + ' مکان از ' + SVC[id].fa + ' آمد');
-        status.push('<div><span class="dot ' + id + '"></span>' + C.faDigits(s.places.length) + ' مکان از ' + SVC[id].fa + ' آمد</div>');
-      } else if (s.status === 'auth') {
-        msgs.push('در ' + SVC[id].fa + ' وارد نشده‌ای؛ مکان‌هایش نیامد');
-        status.push('<div><span class="dot ' + id + '"></span>' + SVC[id].fa + ': وارد نشده‌ای</div>');
+        line = C.faDigits(s.places.length) + ' مکان از ' + SVC[id].fa + ' آمد و ذخیره شد';
       } else {
-        msgs.push('مکان قطعیِ حساب فعال ' + SVC[id].fa + ' پیدا نشد؛ برای امنیت چیزی وارد نشد');
-        status.push('<div><span class="dot ' + id + '"></span>' + SVC[id].fa + ': مکان قطعی پیدا نشد؛ چیزی وارد نشد</div>');
+        line = SVC[id].fa + ': ' + (reasonFa[diag[id].reason] || 'مکان قطعی پیدا نشد') +
+          ' (پاسخ شبکه ' + C.faDigits(diag[id].scanned) +
+          '، منتخب‌نما ' + C.faDigits(diag[id].hinted) +
+          '، پیدا‌شده ' + C.faDigits(diag[id].found) + ')';
       }
+      msgs.push(line);
+      status.push('<div><span class="dot ' + id + '"></span>' + esc(line) + '</div>');
     });
-    store('arzanro:lastImportResult', JSON.stringify({ at: r.at, msgs: msgs }));
+    store('arzanro:lastImportResult', JSON.stringify({ at: r.at, msgs: msgs, diag: diag }));
     $('importStatus').innerHTML = status.join('');
     renderPlaces(); renderAccounts();
     toast(msgs.join(' · ') || 'مکانی نیامد.');
@@ -745,6 +756,15 @@
     toast('نتیجه قیمت معتبر نبود؛ دوباره مقایسه کن.');
     return false;
   }
+  function restoreImportStatus() {
+    var imp = null;
+    try { imp = JSON.parse(store('arzanro:lastImportResult') || 'null'); } catch (e) {}
+    if (!imp || !Array.isArray(imp.msgs) || !imp.msgs.length) return;
+    $('importStatus').innerHTML = imp.msgs.map(function (m, i) {
+      var id = i === 0 ? 'snapp' : 'tapsi';
+      return '<div><span class="dot ' + id + '"></span>' + esc(m) + '</div>';
+    }).join('');
+  }
   function restoreResult() {
     var r = storedResult();
     if (!r) return false;
@@ -753,13 +773,25 @@
   }
 
   /* ---------- settings / diagnostics / setup ---------- */
+  function importDiagLine(imp, id) {
+    var d = imp && imp.diag && imp.diag[id];
+    if (!d) return '—';
+    return 'دلیل ' + d.reason + ' | ورود ' + d.signedIn +
+      ' | پاسخ شبکه ' + C.faDigits(d.scanned || 0) +
+      ' | منتخب‌نما ' + C.faDigits(d.hinted || 0) +
+      ' | پیدا‌شده ' + C.faDigits(d.found || 0) +
+      (d.paths && d.paths.length ? ' | مسیرها ' + d.paths.join('، ') : '') +
+      (d.hintKeys && d.hintKeys.length ? ' | کلیدها ' + d.hintKeys.join('، ') : '');
+  }
   function diagText() {
     var imp = null; try { imp = JSON.parse(store('arzanro:lastImportResult') || 'null'); } catch (e) {}
-    return ['ArzānRo نسخه وب ۱۴ (مثل اندروید ۰.۸.۲)',
+    return ['ArzānRo نسخه وب ۱۵ (مثل اندروید ۰.۸.۲)',
       'اسنپ: ' + (isIn('snapp') ? 'وارد شده‌ای (نشانه محلی)' : 'وارد نشده‌ای') +
       ' | تپسی: ' + (isIn('tapsi') ? 'وارد شده‌ای (نشانه محلی)' : 'وارد نشده‌ای'),
       'مکان‌های ذخیره‌شده: ' + C.faDigits(places().length),
       'آخرین آوردن مکان: ' + (imp ? C.faClock(imp.at) + ' — ' + imp.msgs.join(' · ') : '—'),
+      'عیب‌یابی آوردن اسنپ: ' + importDiagLine(imp, 'snapp'),
+      'عیب‌یابی آوردن تپسی: ' + importDiagLine(imp, 'tapsi'),
       'آخرین قیمت: ' + (lastResult ? C.faClock(lastResult.at) : '—'),
       'مسیر: ' + (pick.origin && pick.destination ? 'انتخاب شده' : 'انتخاب نشده'),
       'نقشه: نقشه تپسی (وکتور)'].join('\n');
@@ -805,7 +837,7 @@
     }, 600);
   }
 
-  initMap(); renderFields(); renderPlaces(); renderAccounts(); applySetup();
+  initMap(); renderFields(); renderPlaces(); renderAccounts(); applySetup(); restoreImportStatus();
   if (!handleHash() && !restoreResult() && !sample) $('main').innerHTML = emptyHtml();
   window.addEventListener('hashchange', function () { handleHash(); });
   window.addEventListener('pageshow', function () {
@@ -815,11 +847,11 @@
     var hadController = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.addEventListener('controllerchange', function () {
       if (!hadController) return;
-      try { if (sessionStorage.getItem('arzanro:swReloaded') === '14') return;
-        sessionStorage.setItem('arzanro:swReloaded', '14'); } catch (e) {}
+      try { if (sessionStorage.getItem('arzanro:swReloaded') === '15') return;
+        sessionStorage.setItem('arzanro:swReloaded', '15'); } catch (e) {}
       location.reload();
     });
-    navigator.serviceWorker.register('sw.js?v=14', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('sw.js?v=15', { updateViaCache: 'none' })
       .then(function (reg) { return reg.update(); }).catch(function () {});
   }
 })();
