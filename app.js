@@ -49,11 +49,33 @@
   /* Union of sanitized place lists (primary+backup+legacy+IDB+transfer):
    * dedupes by proximity/name, preserves first-seen (user) order. */
   function unionPlaces(lists) {
-    var out = [];
+    var out = [], seenKeys = {};
     (lists || []).forEach(function (list) {
-      if (Array.isArray(list) && list.length) out = C.mergeImportedPlaces(out, list, null);
+      if (!Array.isArray(list) || !list.length) return;
+      /* Exact transfer duplicates (same service + name + coords) never
+       * enter twice, even if a transfer link is pasted repeatedly. */
+      var fresh = list.filter(function (pl) {
+        if (!pl) return false;
+        var svc = pl.manual ? 'manual'
+          : (Array.isArray(pl.sources) ? pl.sources.slice().sort().join('+') : '');
+        var key = svc + '|' + C.canonicalPlaceName(pl.name) + '|' +
+          (+pl.lat).toFixed(4) + ',' + (+pl.lng).toFixed(4);
+        if (seenKeys[key]) return false;
+        seenKeys[key] = 1; return true;
+      });
+      if (fresh.length) out = C.mergeImportedPlaces(out, fresh, null);
     });
     return out.slice(0, 60);
+  }
+  /* Clear imported (account) places, keeping manual stars; all=true
+   * clears everything. Merged manual+imported keeps only its manual side. */
+  function clearImportedPlaces(list, all) {
+    if (all) return [];
+    return (Array.isArray(list) ? list : []).filter(function (pl) {
+      return pl && pl.manual;
+    }).map(function (pl) {
+      return Object.assign({}, pl, { sources: [], provenance: [] });
+    });
   }
   /* An empty save must never wipe a non-empty store (stale read, IDB race,
    * pageshow restore). Only an explicit user delete may empty the list. */
@@ -76,7 +98,8 @@
   }
   if (typeof module === 'object' && module.exports) {
     module.exports = { b64e: b64e, b64d: b64d, validResult: validResult, validStoredResult: validStoredResult, validPlacesResult: validPlacesResult, faNum: faNum, unionPlaces: unionPlaces, blockEmptySave: blockEmptySave, validTransfer: validTransfer,
-      validImportedPlace: validImportedPlace, validTransferPlace: validTransferPlace };
+      validImportedPlace: validImportedPlace, validTransferPlace: validTransferPlace,
+      clearImportedPlaces: clearImportedPlaces };
     return;
   }
 
@@ -186,6 +209,25 @@
     var ok = parsePlacesRaw(store(PLACES_KEY)).length === list.length;
     if (!ok && list.length) toast('ذخیره مکان‌ها روی این گوشی تأیید نشد؛ از همان آیکن صفحه اصلی باز کن و دوباره بیار.');
     return ok;
+  }
+  function clearPlaces(all) {
+    var before = places();
+    var keep = clearImportedPlaces(before, all);
+    if (before.length === keep.length) {
+      toast(all ? 'مکانی برای پاک کردن نیست.' : 'مکان آورده‌شده‌ای نیست؛ مکان‌های دستی می‌مانند.');
+      return;
+    }
+    var msg = all
+      ? 'همه‌ی ' + C.faDigits(before.length) + ' مکان (آورده‌شده و دستی) از این ورودی پاک شود؟'
+      : C.faDigits(before.length - keep.length) +
+        ' مکان آورده‌شده از اسنپ و تپسی پاک شود؟ مکان‌های دستی می‌مانند.';
+    if (!confirm(msg)) return;
+    savePlaces(keep, { allowEmpty: true });
+    var keepJson = JSON.stringify(keep.slice(0, 60));
+    PLACES_LEGACY_KEYS.forEach(function (k) { store(k, keepJson); });
+    renderPlaces(); renderSettingsPlaces();
+    toast(all ? 'همه‌ی مکان‌ها پاک شد.' :
+      'مکان‌های آورده‌شده پاک شد؛ حالا می‌توانی دوباره بیاوری یا لینک انتقال تازه را وارد کنی.');
   }
   function restorePlaces() {
     var list = places();
@@ -1018,6 +1060,8 @@
   if ($('transferApplyBtn')) $('transferApplyBtn').onclick = function () {
     if (applyTransfer($('transferInput').value)) $('transferInput').value = '';
   };
+  if ($('clearImportedBtn')) $('clearImportedBtn').onclick = function () { clearPlaces(false); };
+  if ($('clearAllPlacesBtn')) $('clearAllPlacesBtn').onclick = function () { clearPlaces(true); };
   function applySetup() {
     var done = store('arzanro:setupDone') === '1';
     $('setupBox').style.display = done ? 'none' : '';
@@ -1059,8 +1103,8 @@
     var hadController = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.addEventListener('controllerchange', function () {
       if (!hadController) return;
-      try { if (sessionStorage.getItem('arzanro:swReloaded') === '20') return;
-        sessionStorage.setItem('arzanro:swReloaded', '20'); } catch (e) {}
+      try { if (sessionStorage.getItem('arzanro:swReloaded') === '21') return;
+        sessionStorage.setItem('arzanro:swReloaded', '21'); } catch (e) {}
       location.reload();
     });
     navigator.serviceWorker.register('sw.js?v=21', { updateViaCache: 'none' })
