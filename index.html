@@ -328,6 +328,9 @@ pre{white-space:pre-wrap;word-break:break-word;font-family:Vazirmatn,Tahoma,sans
 .importstatus .dot.tapsi{background:var(--tapsi)}
 .importempty{color:var(--muted);font-size:13.5px;line-height:1.85;margin-top:9px}
 .importnote{color:var(--amber);font-size:13px;line-height:1.8;margin-top:8px}
+.transferbtn{display:block;width:100%;min-height:46px;margin-top:8px;border-radius:14px;border:1px solid var(--line);background:var(--teal-soft,#E7F2EE);color:var(--teal,#0B6E5D);font:inherit;font-weight:700;cursor:pointer}
+.transferbox{margin-top:16px}.transferbox h3{margin:0 0 4px;font-size:16px}
+.transferbox textarea{width:100%;min-height:64px;border:1px solid var(--line);border-radius:14px;padding:10px;font:inherit;font-size:13px;direction:ltr;text-align:left;box-sizing:border-box}
 .importedchips{display:flex;flex-wrap:nowrap;overflow-x:auto;gap:8px;margin-top:11px;
   padding:2px 2px 9px;-webkit-overflow-scrolling:touch;scrollbar-width:thin}
 .importedchip{display:inline-flex;align-items:center;flex:none;white-space:nowrap;
@@ -675,11 +678,18 @@ body{padding-inline:14px}
 <div id="settings" role="dialog" aria-label="تنظیمات">
   <div class="box">
     <h2>تنظیمات</h2>
-    <div class="verline">ArzānRo — نسخه وب ۱۷ (مثل اندروید ۰.۸.۲)</div>
+    <div class="verline">ArzānRo — نسخه وب ۱۸ (مثل اندروید ۰.۸.۲)</div>
     <section class="favorder" aria-label="مکان‌های منتخب">
       <h3>مکان‌های منتخب</h3>
       <p class="favhint">جایشان را با دسته‌ی سمت چپ بکش یا با دکمه‌های بالا و پایین جابه‌جا کن؛ ترتیبشان در صفحه‌ی اصلی هم همین می‌شود.</p>
       <div id="settingsPlaces"></div>
+    </section>
+    <section class="transferbox" aria-label="انتقال مکان‌ها">
+      <h3>انتقال مکان‌ها بین سافاری و اپ صفحه اصلی</h3>
+      <p class="favhint">آیفون حافظه‌ی تب سافاری و آیکن صفحه اصلی را جدا نگه می‌دارد و آوردن مکان‌ها در سافاری انجام می‌شود. در سافاری «کپی لینک انتقال» را بزن، بعد این‌جا بچسبان و «وارد کن» را بزن تا مکان‌ها روی این ورودی هم ذخیره شوند.</p>
+      <button type="button" class="transferbtn" id="transferCopyBtn2">کپی لینک انتقال مکان‌های این ورودی</button>
+      <textarea id="transferInput" placeholder="لینک انتقال را این‌جا بچسبان"></textarea>
+      <button type="button" class="transferbtn" id="transferApplyBtn">وارد کن</button>
     </section>
 <details id="diagBox">
   <summary>
@@ -699,7 +709,7 @@ body{padding-inline:14px}
 </details>
 <div class="about">
   <b>درباره</b><br>
-  ArzānRo نسخه وب ۱۷ — نمونه اولیه شخصی و غیررسمی است و هیچ ارتباطی با اسنپ و تپسی ندارد.
+  ArzānRo نسخه وب ۱۸ — نمونه اولیه شخصی و غیررسمی است و هیچ ارتباطی با اسنپ و تپسی ندارد.
   مبدأ و مقصد را یک بار روی نقشه همین برنامه انتخاب می‌کنی؛ سروری در کار نیست و مکان‌ها فقط روی گوشی خودت ذخیره می‌شوند.
   مکان‌های ذخیره‌شده حسابت هم داخل صفحه رسمی خود سرویس‌ها خوانده می‌شوند و فقط روی گوشی خودت می‌مانند.
   ورود فقط داخل صفحه رسمی خود سرویس‌ها انجام می‌شود. این برنامه فقط قیمت می‌پرسد و هرگز سفر درخواست نمی‌دهد؛
@@ -722,7 +732,7 @@ body{padding-inline:14px}
   <button class="soft" id="setupDoneBtn" type="button">انجام شد، این بخش را پنهان کن</button>
 </section>
 <button id="showSetup" type="button">نمایش راه‌اندازی آیفون</button>
-<div class="credit" id="homeCredit">نسخه وب ۱۷ · By : M1FTM</div>
+<div class="credit" id="homeCredit">نسخه وب ۱۸ · By : M1FTM</div>
 
 <div id="centerCross" aria-hidden="true">+</div>
 <div id="zoomCtl"><button id="zoomIn" aria-label="بزرگ‌نمایی">+</button><button id="zoomOut" aria-label="کوچک‌نمایی">−</button></div>
@@ -795,6 +805,6 @@ body{padding-inline:14px}
 <script src="tapsi-style.js"></script>
 <script src="maplibre/maplibre-gl.js"></script>
 <script src="glyphs.js"></script>
-<script src="app.js?v=17"></script>
+<script src="app.js?v=18"></script>
 </body>
 </html>

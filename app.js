@@ -46,8 +46,35 @@
       });
     });
   }
+  /* Union of sanitized place lists (primary+backup+legacy+IDB+transfer):
+   * dedupes by proximity/name, preserves first-seen (user) order. */
+  function unionPlaces(lists) {
+    var out = [];
+    (lists || []).forEach(function (list) {
+      if (Array.isArray(list) && list.length) out = C.mergeImportedPlaces(out, list, null);
+    });
+    return out.slice(0, 30);
+  }
+  /* An empty save must never wipe a non-empty store (stale read, IDB race,
+   * pageshow restore). Only an explicit user delete may empty the list. */
+  function blockEmptySave(next, existing, allowEmpty) {
+    return !(next && next.length) && !!(existing && existing.length) && !allowEmpty;
+  }
+  function validTransfer(r, now) {
+    if (!r || r.v !== 1 || r.kind !== 'transfer' || !Array.isArray(r.places) ||
+        !r.places.length || r.places.length > 30) return false;
+    if (!r.at || Math.abs((now || Date.now()) - r.at) > 7 * 24 * 3600 * 1000) return false;
+    return r.places.every(function (pl) {
+      return pl && typeof pl.name === 'string' && pl.name.length <= 60 &&
+        isFinite(+pl.lat) && +pl.lat >= 24 && +pl.lat <= 40.5 &&
+        isFinite(+pl.lng) && +pl.lng >= 44 && +pl.lng <= 63.5 &&
+        (!!pl.manual || (Array.isArray(pl.provenance) && pl.provenance.some(function (e) {
+          return e && e.v === 2 && (e.service === 'snapp' || e.service === 'tapsi') &&
+            e.method === 'network' && e.kind === 'favorite'; })));
+    });
+  }
   if (typeof module === 'object' && module.exports) {
-    module.exports = { b64e: b64e, b64d: b64d, validResult: validResult, validStoredResult: validStoredResult, validPlacesResult: validPlacesResult, faNum: faNum };
+    module.exports = { b64e: b64e, b64d: b64d, validResult: validResult, validStoredResult: validStoredResult, validPlacesResult: validPlacesResult, faNum: faNum, unionPlaces: unionPlaces, blockEmptySave: blockEmptySave, validTransfer: validTransfer };
     return;
   }
 
@@ -94,17 +121,24 @@
       return C.parseImportedPlaces(arr);
     } catch (e) { return []; }
   }
-  function places() {
-    var primary = parsePlacesRaw(store(PLACES_KEY));
-    if (primary.length) return primary;
-    var candidates = [store(PLACES_BACKUP_KEY)].concat(PLACES_LEGACY_KEYS.map(function (k) { return store(k); }));
-    for (var i = 0; i < candidates.length; i++) {
-      var restored = parsePlacesRaw(candidates[i]);
-      if (restored.length) { savePlaces(restored); return restored; }
-    }
-    return primary;
+  function isStandalone() {
+    try { return !!navigator.standalone ||
+      (window.matchMedia && matchMedia('(display-mode: standalone)').matches); }
+    catch (e) { return false; }
   }
-  function idbPlaces(mode, value) {
+  function entryModeFa() { return isStandalone() ? 'اپ صفحه اصلی' : 'تب سافاری'; }
+  function readAllPlaces() {
+    return unionPlaces([parsePlacesRaw(store(PLACES_KEY)),
+      parsePlacesRaw(store(PLACES_BACKUP_KEY))]
+      .concat(PLACES_LEGACY_KEYS.map(function (k) { return parsePlacesRaw(store(k)); })));
+  }
+  function places() {
+    var all = readAllPlaces();
+    var primary = parsePlacesRaw(store(PLACES_KEY));
+    if (all.length && all.length !== primary.length) savePlaces(all); /* heal */
+    return all;
+  }
+  function idbPlaces(mode, value, allowEmpty) {
     try {
       if (!window.indexedDB) return;
       var req = indexedDB.open('arzanro', 1);
@@ -116,25 +150,39 @@
           if (mode === 'get') {
             var g = os.get(PLACES_KEY);
             g.onsuccess = function () {
-              var fromIdb = parsePlacesRaw(g.result);
-              if (fromIdb.length && !parsePlacesRaw(store(PLACES_KEY)).length) {
-                savePlaces(fromIdb); renderPlaces();
-              } else if (parsePlacesRaw(store(PLACES_KEY)).length) {
+              var merged = unionPlaces([readAllPlaces(), parsePlacesRaw(g.result)]);
+              if (merged.length && merged.length !== readAllPlaces().length) {
+                savePlaces(merged); renderPlaces();
+              } else if (readAllPlaces().length) {
                 idbPlaces('put', store(PLACES_KEY));
               }
             };
-          } else { os.put(value, PLACES_KEY); }
+          } else if (value && (parsePlacesRaw(value).length || allowEmpty)) {
+            os.put(value, PLACES_KEY);
+          }
         } catch (e) {}
       };
     } catch (e) {}
   }
-  function savePlaces(p) {
-    var json = JSON.stringify((p || []).slice(0, 30));
+  function savePlaces(p, opts) {
+    opts = opts || {};
+    var existing = readAllPlaces();
+    if (blockEmptySave(p, existing, opts.allowEmpty)) {
+      /* Refuse to wipe: rewrite the surviving union everywhere instead. */
+      var keepJson = JSON.stringify(existing.slice(0, 30));
+      store(PLACES_KEY, keepJson); store(PLACES_BACKUP_KEY, keepJson);
+      idbPlaces('put', keepJson);
+      return false;
+    }
+    var list = (p || []).slice(0, 30);
+    var json = JSON.stringify(list);
     store(PLACES_KEY, json);
     store(PLACES_BACKUP_KEY, json);
-    idbPlaces('put', json);
-    var ok = parsePlacesRaw(store(PLACES_KEY)).length === (p || []).slice(0, 30).length;
-    if (!ok && (p || []).length) toast('ذخیره مکان‌ها روی این گوشی تأیید نشد؛ از همان آیکن صفحه اصلی باز کن و دوباره بیار.');
+    idbPlaces('put', json, opts.allowEmpty);
+    store('arzanro:places:meta', JSON.stringify({ count: list.length,
+      at: Date.now(), mode: isStandalone() ? 'standalone' : 'safari' }));
+    var ok = parsePlacesRaw(store(PLACES_KEY)).length === list.length;
+    if (!ok && list.length) toast('ذخیره مکان‌ها روی این گوشی تأیید نشد؛ از همان آیکن صفحه اصلی باز کن و دوباره بیار.');
     return ok;
   }
   function restorePlaces() {
@@ -143,6 +191,34 @@
     idbPlaces('get');
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
     return list;
+  }
+  /* iOS partitions storage: the home-screen app and a Safari tab do NOT
+   * share localStorage/IDB. The quote/import chain leaves the standalone
+   * app, runs in Safari, and returns to a Safari tab — so imported places
+   * land in Safari storage and the home icon looks empty. Bridge: copy a
+   * transfer link here, paste it in Settings inside the other entry. */
+  function transferCode() {
+    return b64e({ v: 1, kind: 'transfer', at: Date.now(), places: places() });
+  }
+  function applyTransfer(raw) {
+    var m = /arzanro-transfer=([A-Za-z0-9\-_]+)/.exec(String(raw || ''));
+    var r = b64d(m ? m[1] : String(raw || '').trim());
+    if (!validTransfer(r)) { toast('لینک انتقال معتبر نیست یا قدیمی شده؛ دوباره کپی کن.'); return false; }
+    var merged = unionPlaces([places(), parsePlacesRaw(r.places)]);
+    savePlaces(merged);
+    renderPlaces();
+    toast(C.faDigits(merged.length) + ' مکان روی «' + entryModeFa() + '» ذخیره شد ✓');
+    return true;
+  }
+  function copyTransfer() {
+    if (!places().length) { toast('اول مکان‌ها را بیاور تا چیزی برای انتقال باشد.'); return; }
+    var link = returnUrl() + '#arzanro-transfer=' + transferCode();
+    var done = function () {
+      toast('لینک انتقال کپی شد؛ حالا آیکن ArzānRo روی صفحه اصلی را باز کن، تنظیمات ← انتقال مکان‌ها ← بچسبان و «وارد کن» را بزن.');
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(link).then(done, function () { window.prompt('این لینک را کپی کن:', link); });
+    } else window.prompt('این لینک را کپی کن:', link);
   }
   function dots(p) { return (p.sources || []).map(function (s) { return '<span class="dot ' + s + '"></span>'; }).join(''); }
   function chipsHtml(list, attr) {
@@ -161,10 +237,23 @@
       var press;
       b.addEventListener('pointerdown', function () { press = setTimeout(function () {
         var p = list[+b.getAttribute('data-imported')];
-        if (confirm('«' + p.name + '» حذف شود؟')) { var a = places(); a.splice(+b.getAttribute('data-imported'), 1); savePlaces(a); renderPlaces(); renderSettingsPlaces(); }
+        if (confirm('«' + p.name + '» حذف شود؟')) { var a = places(); a.splice(+b.getAttribute('data-imported'), 1); savePlaces(a, { allowEmpty: true }); renderPlaces(); renderSettingsPlaces(); }
       }, 650); });
       ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (ev) { b.addEventListener(ev, function () { clearTimeout(press); }); });
     });
+    var note = $('importNote');
+    if (note) {
+      if (list.length && !isStandalone()) {
+        note.innerHTML = '✓ ' + C.faDigits(list.length) + ' مکان روی «تب سافاری» ذخیره شده. ' +
+          'آیفون حافظه‌ی آیکن صفحه اصلی را جدا نگه می‌دارد؛ برای انتقال به آن آیکن: ' +
+          '<button type="button" class="transferbtn" id="transferCopyBtn">کپی لینک انتقال به اپ صفحه اصلی</button>';
+        var tb = $('transferCopyBtn'); if (tb) tb.onclick = copyTransfer;
+      } else if (list.length) {
+        note.textContent = '✓ ' + C.faDigits(list.length) + ' مکان روی «اپ صفحه اصلی» ذخیره شده و با بستن و باز کردن می‌ماند.';
+      } else if (isStandalone()) {
+        note.textContent = 'اگر مکان‌ها را در سافاری آورده‌ای و این‌جا نیستند، در سافاری «کپی لینک انتقال» را بزن و این‌جا از تنظیمات ← انتقال مکان‌ها بچسبان؛ حافظه‌ی این دو ورودی در آیفون جداست.';
+      } else note.textContent = '';
+    }
     renderSettingsPlaces();
   }
   function renderSettingsPlaces() {
@@ -795,6 +884,10 @@
       msgs.push(line);
       status.push('<div><span class="dot ' + id + '"></span>' + esc(line) + '</div>');
     });
+    var totalLine = 'جمعاً ' + C.faDigits(places().length) + ' مکان روی «' + entryModeFa() + '» ذخیره شد' +
+      (isStandalone() ? ' ✓' : '؛ برای آیکن صفحه اصلی از دکمه‌ی «کپی لینک انتقال» پایین مکان‌ها استفاده کن.');
+    msgs.push(totalLine);
+    status.push('<div>' + esc(totalLine) + '</div>');
     store('arzanro:lastImportResult', JSON.stringify({ at: r.at, msgs: msgs, diag: diag }));
     $('importStatus').innerHTML = status.join('');
     renderPlaces(); renderAccounts();
@@ -802,6 +895,9 @@
     return true;
   }
   function handleHash() {
+    var tm = /#arzanro-transfer=([A-Za-z0-9\-_]+)/.exec(location.hash || '');
+    if (tm) { history.replaceState(null, '', location.pathname + location.search);
+      applyTransfer(tm[1]); return true; }
     if (handlePlacesHash()) return true;
     var m = /#arzanro-result=([A-Za-z0-9\-_]+)/.exec(location.hash || '');
     if (!m) return false;
@@ -843,10 +939,12 @@
   }
   function diagText() {
     var imp = null; try { imp = JSON.parse(store('arzanro:lastImportResult') || 'null'); } catch (e) {}
-    return ['ArzānRo نسخه وب ۱۷ (مثل اندروید ۰.۸.۲)',
+    return ['ArzānRo نسخه وب ۱۸ (مثل اندروید ۰.۸.۲)',
       'اسنپ: ' + (isIn('snapp') ? 'وارد شده‌ای (نشانه محلی)' : 'وارد نشده‌ای') +
       ' | تپسی: ' + (isIn('tapsi') ? 'وارد شده‌ای (نشانه محلی)' : 'وارد نشده‌ای'),
-      'مکان‌های ذخیره‌شده: ' + C.faDigits(places().length),
+      'مکان‌های ذخیره‌شده: ' + C.faDigits(places().length) + ' روی «' + entryModeFa() + '»' +
+      ' (اصلی ' + C.faDigits(parsePlacesRaw(store(PLACES_KEY)).length) +
+      '، پشتیبان ' + C.faDigits(parsePlacesRaw(store(PLACES_BACKUP_KEY)).length) + ')',
       'آخرین آوردن مکان: ' + (imp ? C.faClock(imp.at) + ' — ' + imp.msgs.join(' · ') : '—'),
       'عیب‌یابی آوردن اسنپ: ' + importDiagLine(imp, 'snapp'),
       'عیب‌یابی آوردن تپسی: ' + importDiagLine(imp, 'tapsi'),
@@ -870,6 +968,10 @@
     else toast(t);
   };
   $('guideBtn').onclick = function () { location.href = 'guide.html'; };
+  if ($('transferCopyBtn2')) $('transferCopyBtn2').onclick = copyTransfer;
+  if ($('transferApplyBtn')) $('transferApplyBtn').onclick = function () {
+    if (applyTransfer($('transferInput').value)) $('transferInput').value = '';
+  };
   function applySetup() {
     var done = store('arzanro:setupDone') === '1';
     $('setupBox').style.display = done ? 'none' : '';
@@ -911,11 +1013,11 @@
     var hadController = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.addEventListener('controllerchange', function () {
       if (!hadController) return;
-      try { if (sessionStorage.getItem('arzanro:swReloaded') === '17') return;
-        sessionStorage.setItem('arzanro:swReloaded', '17'); } catch (e) {}
+      try { if (sessionStorage.getItem('arzanro:swReloaded') === '18') return;
+        sessionStorage.setItem('arzanro:swReloaded', '18'); } catch (e) {}
       location.reload();
     });
-    navigator.serviceWorker.register('sw.js?v=17', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('sw.js?v=18', { updateViaCache: 'none' })
       .then(function (reg) { return reg.update(); }).catch(function () {});
   }
 })();
